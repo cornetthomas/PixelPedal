@@ -1,0 +1,11 @@
+<workout_file>
+    <name>VO2 5x3</name>
+    <description>Five 3-minute efforts at 115% with equal recovery, then a free ride spin.</description>
+    <sportType>bike</sportType>
+    <workout>
+        <Warmup Duration="720" PowerLow="0.45" PowerHigh="0.80"/>
+        <IntervalsT Repeat="5" OnDuration="180" OffDuration="180" OnPower="1.15" OffPower="0.50"/>
+        <FreeRide Duration="300"/>
+        <Cooldown Duration="300" PowerLow="0.60" PowerHigh="0.40"/>
+    </workout>
+</workout_file>

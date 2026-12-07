@@ -1,0 +1,12 @@
+# your own rides and world position: personal, never committed
+data/
+
+# python
+__pycache__/
+*.pyc
+
+# os / editors
+.DS_Store
+.vscode/
+.idea/
+*.tmp
