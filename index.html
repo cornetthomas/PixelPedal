@@ -1386,8 +1386,7 @@ function drawCard(ride, samples) {
   g.font = `900 30px ${SANS}`; g.fillStyle = HEX[INK]; g.textAlign = 'left'; g.textBaseline = 'middle';
   g.letterSpacing = '8px'; g.fillText('PIXELPEDAL', M + 42, 59); g.letterSpacing = '0px';
   const d = new Date(ride.start);
-  cardLabel(g, d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) + ' · ' +
-    d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), CARD_W - M, 67, '#6f6a63', 'right');
+  cardLabel(g, d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }), CARD_W - M, 67, '#6f6a63', 'right');
 
   // title
   const title = ride.plan ? ride.plan.name : (h => h < 5 || h >= 22 ? 'Night ride' : h < 12 ? 'Morning ride' : h < 17 ? 'Afternoon ride' : 'Evening ride')(d.getHours());
@@ -1411,10 +1410,9 @@ function drawCard(ride, samples) {
   tag(sx + 20, sy + sh - 106, 'World', `${(+ride.worldEndKm).toFixed(1)} km`);
   tag(sx + sw - 20, sy + sh - 106, part, biome, 'right');
 
-  // stats: one row of 3 (no time, FTP or heart rate on the card)
+  // stats: one row of 3 (no power, FTP or heart rate on the card)
   const stats = [
-    ['Distance', (+ride.distanceKm).toFixed(1), 'km'], ['NP', ride.normalizedPower ?? '—', ride.normalizedPower ? 'W' : ''],
-    ['Climb', ride.ascentM, 'm'],
+    ['Distance', (+ride.distanceKm).toFixed(1), 'km'], ['Time', fmtTime(ride.movingTimeS), ''], ['Climb', ride.ascentM, 'm'],
   ];
   const gw = 18, cw = (CARD_W - 2 * M - (stats.length - 1) * gw - 8) / stats.length, ch = 96, gy = sy + sh + 34;
   stats.forEach(([lab, v, u], i) => {
