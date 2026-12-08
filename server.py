@@ -393,16 +393,13 @@ def ride_title(ride):
 
 
 def ride_description(ride):
-    bits = [f"{ride.get('avgPower')} W avg"]
-    if ride.get("normalizedPower"):
-        bits.append(f"{ride['normalizedPower']} W NP")
-    if ride.get("workKJ"):
-        bits.append(f"{ride['workKJ']} kJ")
+    lines = []
     p = ride.get("plan")
     if p:
         done = "completed" if p.get("completed") else "%s/%s steps" % (p.get("stepsDone"), p.get("steps"))
-        bits.append(f"plan {p['name']}: {done}")
-    return " · ".join(bits) + "\nRidden in PixelPedal."
+        lines.append(f"Plan {p['name']}: {done}")
+    lines.append("Ridden in PixelPedal.")
+    return "\n".join(lines)
 
 
 def multipart(fields, fname, content):
