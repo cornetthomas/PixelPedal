@@ -80,6 +80,26 @@
   #rideList li b{font-weight:800}
   #rideList li span{color:var(--muted);font-size:12px}
   #rideList .empty{color:var(--muted);display:block}
+  #rideList .sv{grid-column:1/-1;justify-self:start;margin-top:4px}
+  #rideList a.sv{color:#c4521e;font-weight:800;font-size:12px;text-decoration:none}
+  #rideList a.sv:hover{text-decoration:underline}
+  .sv-help{font-size:12px;color:var(--muted);line-height:1.45;margin:10px 0 0}
+  .sv-help a{color:var(--ink);font-weight:700}
+  .sv-help code{font-family:var(--mono);font-size:11px;background:var(--paper);border:1px solid #1f1d2433;padding:0 3px}
+  .sv-field{display:block;margin-top:10px}
+  .sv-field input{display:block;width:100%;margin-top:4px;background:var(--paper);color:var(--ink);border:2px solid var(--ink);border-radius:3px;
+    padding:7px 9px;font:inherit;font-family:var(--mono);font-size:13px;font-weight:700}
+  .sv-actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center}
+  button.strava{background:#fc4c02;color:#fff}
+  #svPanel [hidden]{display:none}
+  #rideList .acts{grid-column:1/-1;display:flex;gap:10px;align-items:center;margin-top:4px}
+  #rideList .acts .sv{margin:0}
+  #cardModal{position:fixed;inset:0;z-index:8;background:#1f1d24b3;display:flex;align-items:center;justify-content:center;padding:16px}
+  #cardModal[hidden]{display:none}
+  #cardModal .card{padding:16px;display:flex;flex-direction:column;gap:12px;max-height:100%;max-width:100%}
+  #cardImg{display:block;max-height:calc(100vh - 210px);max-width:100%;border:2px solid var(--ink);background:var(--paper)}
+  #cardModal .sv-actions{margin:0}
+  #cardHint{font-size:12px;color:var(--muted);max-width:520px;line-height:1.4}
   #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);opacity:0;background:var(--card);border:2px solid var(--ink);
     box-shadow:4px 4px 0 var(--ink);padding:11px 16px;font-weight:700;transition:all .2s;pointer-events:none;max-width:90vw;z-index:9}
   #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
@@ -234,10 +254,47 @@
       </div>
       <ul id="rideList"></ul>
     </div>
+
+    <div class="card panel" id="svPanel">
+      <div class="panelhead"><span class="label">Strava</span><span class="label" id="svStatus">…</span></div>
+      <div id="svSetup" hidden>
+        <p class="sv-help">Upload your rides to Strava. PixelPedal talks to Strava straight from this computer, so it uses your own
+          Strava API app (a one-time step):<br>
+          1. Open <a href="https://www.strava.com/settings/api" target="_blank" rel="noopener">strava.com/settings/api</a> and create an app.<br>
+          2. Set <b>Authorization Callback Domain</b> to <code>localhost</code> (any name, website and icon will do).<br>
+          3. Paste its Client ID and Client Secret here.</p>
+        <label class="sv-field"><span class="label">Client ID</span><input id="svId" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+        <label class="sv-field"><span class="label">Client Secret</span><input id="svSecret" type="password" autocomplete="off" spellcheck="false"></label>
+        <div class="sv-actions"><button id="svSave" class="primary">Save keys</button><button id="svCancel" class="mini" hidden>Cancel</button></div>
+      </div>
+      <div id="svConnect" hidden>
+        <p class="sv-help">Keys saved. Connect your Strava account to allow uploads.</p>
+        <div class="sv-actions"><button id="svGo" class="strava">Connect with Strava</button><button id="svKeys" class="mini">Change keys</button></div>
+      </div>
+      <div id="svOn" hidden>
+        <div class="row"><span>Upload rides when they end</span><button id="svAuto" class="switch"><i></i>Auto</button></div>
+        <p class="sv-help">Rides show up on Strava as Virtual Rides. Demo rides are never uploaded. Older rides have an
+          <b>Upload</b> button in the Ride log.</p>
+        <div class="sv-actions"><button id="svOff" class="mini">Disconnect</button></div>
+      </div>
+    </div>
   </aside>
 </main>
 
 <div id="toast"></div>
+
+<div id="cardModal" hidden>
+  <div class="card">
+    <div class="panelhead"><span class="label">Ride card</span><button id="cardClose" class="mini">Close</button></div>
+    <img id="cardImg" alt="Ride card">
+    <div class="sv-actions">
+      <button id="cardSave" class="primary">Download PNG</button>
+      <button id="cardCopy">Copy image</button>
+      <button id="cardStrava" class="strava" hidden>Open on Strava</button>
+    </div>
+    <div id="cardHint"></div>
+  </div>
+</div>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -1159,6 +1216,7 @@ async function loadState() {
     toast('Not saving to disk: start the app with  python3 server.py');
   }
   await loadPlans();
+  if (store === 'disk') await loadStrava(); else $('svPanel').hidden = true;
   restoreDraft();
   renderRides(); updateRideUI(); syncWorkout();
 }
@@ -1231,6 +1289,217 @@ async function endRide() {
   resetWorkout();
   updateRideUI(); renderRides(); syncWorkout(); render();
   toast(saved ? `Ride saved: ${ride.distanceKm.toFixed(2)} km, ${fmtTime(ride.movingTimeS)}` : 'Saved in the browser only: start server.py to save to disk');
+  if (saved && SV.connected && SV.auto && !ride.demo) setTimeout(() => uploadRide(ride.id), 1500);
+  openCard(ride.id);
+}
+
+// =====================================================================
+//  STRAVA — keys, OAuth and uploads all go through server.py
+// =====================================================================
+let SV = { configured: false, connected: false, auto: false, athlete: null, editing: false };
+const uploading = new Set();
+
+async function stravaCall(path, body) {
+  const res = await fetch(path, body === undefined ? { cache: 'no-store' }
+    : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const out = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+  if (!res.ok || out.ok === false) throw new Error(out.error || `HTTP ${res.status}`);
+  return out;
+}
+
+async function loadStrava() {
+  try { Object.assign(SV, await stravaCall('/api/strava')); } catch { $('svPanel').hidden = true; return; }
+  renderStrava();
+}
+
+function renderStrava() {
+  const view = !SV.configured || SV.editing ? 'svSetup' : SV.connected ? 'svOn' : 'svConnect';
+  for (const id of ['svSetup', 'svConnect', 'svOn']) $(id).hidden = id !== view;
+  $('svStatus').textContent = SV.connected ? (SV.athlete?.name || 'Connected') : 'Not connected';
+  $('svCancel').hidden = !SV.configured;
+  if (view === 'svSetup') { $('svId').value = SV.clientId || ''; $('svSecret').value = ''; }
+  $('svAuto').classList.toggle('on', SV.auto);
+  renderRides();
+}
+
+async function uploadRide(id) {
+  if (uploading.has(id)) return;
+  uploading.add(id); renderRides();
+  try {
+    const { ride } = await stravaCall('/api/strava/upload', { id });
+    const i = rides.findIndex(r => r.id === id);
+    if (i >= 0) rides[i] = { ...rides[i], strava: ride.strava };
+    toast(ride.strava?.duplicate ? 'Already on Strava: linked to the existing activity' : 'Uploaded to Strava');
+  } catch (e) {
+    toast('Strava upload failed: ' + e.message);
+  }
+  uploading.delete(id); renderRides(); cardActions();
+}
+
+// =====================================================================
+//  RIDE CARD — a shareable PNG: the world where the ride ended + stats
+// =====================================================================
+const CARD_W = 1080, CARD_H = 1350, SCENE_W = 333, SCENE_H = 248, SCENE_S = 3;
+const SANS = '-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif', MONO = 'ui-monospace,"SF Mono",Menlo,monospace';
+let cardRide = null, cardBlob = null;
+
+// render the world at x into a fixed-size buffer, then put the live view back as it was
+function snapshotWorld(x) {
+  const ex = { ...EX };
+  BW = SCENE_W; BH = SCENE_H; buf.width = view.width = BW; buf.height = view.height = BH;
+  const Tn = Math.floor(Math.min((BW - 24) / (TW / 2), (BH - 90) / (TH / 2)));
+  L = clamp(Math.round(Tn * .24), 3, 9); B = Math.max(2, Math.round(Tn * .14)); F = Math.max(4, Tn - B - 2 * L);
+  grain = new Float32Array(BW * BH).map(Math.random); idx = new Uint8Array(BW * BH); out = vctx.createImageData(BW, BH);
+  Object.assign(EX, { on: true, x, part: 'auto' });
+  const shot = document.createElement('canvas'); shot.width = BW; shot.height = BH;
+  let part;
+  try {
+    part = dayPart(); drawWorld();
+    shot.getContext('2d').drawImage(view, 0, 0);
+  } finally {
+    Object.assign(EX, ex); currentPart = '';
+    resizeWorld(); drawWorld();
+  }
+  return { shot, part, biome: BIOMES[biomeAt(x, 0)].name };
+}
+
+function cardBox(g, x, y, w, h, fill, shadow = 8) {
+  g.fillStyle = HEX[INK]; g.fillRect(x + shadow, y + shadow, w, h);
+  g.fillStyle = fill; g.fillRect(x, y, w, h);
+  g.lineWidth = 4; g.strokeStyle = HEX[INK]; g.strokeRect(x + 2, y + 2, w - 4, h - 4);
+}
+function cardLabel(g, text, x, y, color = '#6f6a63', align = 'left') {
+  g.font = `700 20px ${MONO}`; g.fillStyle = color; g.textAlign = align; g.textBaseline = 'alphabetic';
+  g.letterSpacing = '3px'; g.fillText(text.toUpperCase(), x, y); g.letterSpacing = '0px';
+}
+
+function drawCard(ride, samples) {
+  const c = document.createElement('canvas'); c.width = CARD_W; c.height = CARD_H;
+  const g = c.getContext('2d'), M = 40;
+  g.fillStyle = HEX[PAPER]; g.fillRect(0, 0, CARD_W, CARD_H);
+  g.fillStyle = '#1f1d2414';                                   // the app's dot screen
+  for (let y = 0; y < CARD_H; y += 14) for (let x = (y / 14 % 2) * 7; x < CARD_W; x += 14) g.fillRect(x, y, 2, 2);
+
+  // header: brand + date
+  g.fillStyle = HEX[INK]; g.fillRect(M + 4, 50, 24, 24); g.fillStyle = HEX[PINK]; g.fillRect(M, 46, 24, 24);
+  g.lineWidth = 4; g.strokeStyle = HEX[INK]; g.strokeRect(M, 46, 24, 24);
+  g.font = `900 30px ${SANS}`; g.fillStyle = HEX[INK]; g.textAlign = 'left'; g.textBaseline = 'middle';
+  g.letterSpacing = '8px'; g.fillText('PIXELPEDAL', M + 42, 59); g.letterSpacing = '0px';
+  const d = new Date(ride.start);
+  cardLabel(g, d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }), CARD_W - M, 67, '#6f6a63', 'right');
+
+  // title
+  const title = ride.plan ? ride.plan.name : (h => h < 5 || h >= 22 ? 'Night ride' : h < 12 ? 'Morning ride' : h < 17 ? 'Afternoon ride' : 'Evening ride')(d.getHours());
+  g.font = `900 64px ${SANS}`; g.fillStyle = HEX[INK]; g.textBaseline = 'alphabetic'; g.textAlign = 'left';
+  let t = title; while (g.measureText(t).width > CARD_W - 2 * M && t.length > 4) t = t.slice(0, -2);
+  g.fillText(t === title ? t : t + '…', M, 160);
+  if (ride.plan) cardLabel(g, ride.plan.completed ? 'Plan completed ✓' : `Plan · ${ride.plan.stepsDone}/${ride.plan.steps} steps`, M, 196);
+
+  // the world where the ride ended
+  const sx = M, sy = 220, sw = SCENE_W * SCENE_S, sh = SCENE_H * SCENE_S;
+  const { shot, part, biome } = snapshotWorld((+ride.worldEndKm || 0) * 1000 / TILE_M);
+  cardBox(g, sx - 4, sy - 4, sw + 8, sh + 8, `rgb(${PALETTES[part === 'dawn' ? 'dusk' : part][PAPER]})`, 10);
+  g.imageSmoothingEnabled = false; g.drawImage(shot, sx, sy, sw, sh);
+  const tag = (x, y, top, big, align) => {
+    g.font = `900 34px ${SANS}`; const w = Math.max(g.measureText(big).width, 120) + 36;
+    const bx0 = align === 'right' ? x - w : x;
+    cardBox(g, bx0, y, w, 86, '#f7f2e6', 5);
+    cardLabel(g, top, bx0 + 18, y + 32);
+    g.font = `900 34px ${SANS}`; g.fillStyle = HEX[INK]; g.textAlign = 'left'; g.fillText(big, bx0 + 18, y + 70);
+  };
+  tag(sx + 20, sy + sh - 106, 'World', `${(+ride.worldEndKm).toFixed(1)} km`);
+  tag(sx + sw - 20, sy + sh - 106, part, biome, 'right');
+
+  // stats: one row of 3 (no power, FTP or heart rate on the card)
+  const stats = [
+    ['Distance', (+ride.distanceKm).toFixed(1), 'km'], ['Time', fmtTime(ride.movingTimeS), ''], ['Climb', ride.ascentM, 'm'],
+  ];
+  const gw = 18, cw = (CARD_W - 2 * M - (stats.length - 1) * gw - 8) / stats.length, ch = 96, gy = sy + sh + 34;
+  stats.forEach(([lab, v, u], i) => {
+    const x = M + i * (cw + gw), y = gy;
+    cardBox(g, x, y, cw, ch, '#f7f2e6', 5);
+    cardLabel(g, lab, x + 18, y + 32);
+    g.font = `850 40px ${SANS}`; g.fillStyle = HEX[INK]; g.textAlign = 'left';
+    g.fillText(String(v), x + 18, y + 78);
+    if (u) { const vw = g.measureText(String(v)).width; g.font = `700 20px ${SANS}`; g.fillStyle = '#6f6a63'; g.fillText(u, x + 24 + vw, y + 78); }
+  });
+
+  // power profile, coloured by intensity
+  const py = gy + ch + gw + 6, ph = CARD_H - py - 40, pw = CARD_W - 2 * M - 8;
+  cardBox(g, M, py, pw, ph, '#f7f2e6', 5);
+  const ftp = ride.ftp || 200;                                 // only colours the bars; never printed
+  cardLabel(g, 'Power', M + 18, py + 30);
+  if (samples.length > 1) {
+    const n = Math.min(160, samples.length), bw = (pw - 36) / n, x0 = M + 18, base = py + ph - 16, top = py + 44;
+    const bins = Array.from({ length: n }, (_, k) => {
+      const a = Math.floor(k * samples.length / n), b = Math.max(a + 1, Math.floor((k + 1) * samples.length / n));
+      let s = 0; for (let i = a; i < b; i++) s += samples[i].p || 0; return s / (b - a);
+    });
+    const max = Math.max(ftp * 1.25, ...bins) * 1.05;
+    bins.forEach((p, k) => {
+      const r = p / ftp, hgt = (p / max) * (base - top);
+      g.fillStyle = HEX[r < .75 ? SAGE : r < 1.05 ? BLUE : PINK];
+      g.fillRect(x0 + k * bw, base - hgt, Math.max(1, bw - 1), hgt);
+    });
+    g.fillStyle = HEX[INK]; g.fillRect(x0, base, n * bw, 3);
+  } else {
+    g.font = `600 22px ${SANS}`; g.fillStyle = '#6f6a63'; g.fillText('No per-second data for this ride', M + 18, py + ph / 2 + 10);
+  }
+  return c;
+}
+
+async function openCard(id) {
+  const ride = rides.find(r => r.id === id); if (!ride) return;
+  let samples = [];
+  if (store === 'disk') {
+    try { samples = (await (await fetch(`/data/rides/${encodeURIComponent(id)}.json`, { cache: 'no-store' })).json()).samples || []; } catch {}
+  }
+  const c = drawCard(ride, samples);
+  cardRide = ride.id;
+  cardBlob = await new Promise(res => c.toBlob(res, 'image/png'));
+  const img = $('cardImg'); if (img.src) URL.revokeObjectURL(img.src);
+  img.src = URL.createObjectURL(cardBlob);
+  cardActions();
+  $('cardModal').hidden = false;
+}
+
+function cardActions() {
+  if (!cardRide) return;
+  const ride = rides.find(r => r.id === cardRide), act = ride?.strava?.activityId;
+  $('cardStrava').hidden = !act;
+  $('cardHint').textContent = act
+    ? 'Strava only lets partner apps attach photos, so add it yourself: open the activity, then drag the image onto it or use Add photos in the editor.'
+    : uploading.has(cardRide) ? 'Uploading the ride to Strava…'
+    : 'Download it to share, or add it to the ride on Strava once it is uploaded.';
+}
+
+const closeCard = () => { $('cardModal').hidden = true; cardRide = null; };
+$('cardClose').onclick = closeCard;
+$('cardModal').onclick = e => { if (e.target === $('cardModal')) closeCard(); };
+$('cardSave').onclick = () => {
+  if (!cardBlob) return;
+  const a = document.createElement('a'); a.href = $('cardImg').src; a.download = `pixelpedal-${cardRide}.png`; a.click();
+};
+$('cardCopy').onclick = async () => {
+  try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': cardBlob })]); toast('Image copied'); }
+  catch { toast('Could not copy: use Download instead'); }
+};
+$('cardStrava').onclick = () => {
+  const ride = rides.find(r => r.id === cardRide);
+  if (ride?.strava?.activityId) window.open(`https://www.strava.com/activities/${ride.strava.activityId}/edit`, '_blank', 'noopener');
+};
+
+function stravaBits(r) {
+  if (r.strava?.activityId) {
+    const a = document.createElement('a'); a.className = 'sv'; a.target = '_blank'; a.rel = 'noopener';
+    a.href = `https://www.strava.com/activities/${r.strava.activityId}`; a.textContent = 'View on Strava ↗';
+    return a;
+  }
+  if (!SV.connected || r.demo || store !== 'disk') return null;
+  const b = document.createElement('button'); b.className = 'mini sv';
+  b.disabled = uploading.has(r.id); b.textContent = b.disabled ? 'Uploading…' : 'Upload to Strava';
+  b.onclick = () => uploadRide(r.id);
+  return b;
 }
 
 function updateRideUI() {
@@ -1254,7 +1523,14 @@ function renderRides() {
     const b = document.createElement('b'); b.textContent = (+r.distanceKm).toFixed(1) + ' km';
     const c = document.createElement('span'); c.textContent = `${fmtTime(r.movingTimeS)} · ${r.avgPower} W avg${r.ascentM ? ` · ${r.ascentM} m up` : ''}${r.plan ? ` · ${r.plan.name}${r.plan.completed ? ' ✓' : ''}` : ''}${r.demo ? ' · demo' : ''}`;
     const e = document.createElement('span'); e.textContent = `world ${(+r.worldEndKm).toFixed(1)} km`;
-    li.append(a, b, c, e); list.append(li);
+    li.append(a, b, c, e);
+    const acts = document.createElement('div'); acts.className = 'acts';
+    const cb = document.createElement('button'); cb.className = 'mini'; cb.textContent = 'Ride card';
+    cb.onclick = () => openCard(r.id);
+    acts.append(cb);
+    const sv = stravaBits(r); if (sv) acts.append(sv);
+    li.append(acts);
+    list.append(li);
   });
 }
 
@@ -1435,6 +1711,26 @@ $('btnDemo').onclick = toggleDemo;
 $('btnRide').onclick = () => S.ride ? endRide() : startRide();
 $('btnPause').onclick = () => { if (!S.ride) return; S.paused = !S.paused; saveDraft(); updateRideUI(); render(); };
 $('ergSwitch').onclick = () => setErg(!S.erg);
+$('svSave').onclick = async () => {
+  try {
+    const { strava } = await stravaCall('/api/strava/config', { clientId: $('svId').value.trim(), clientSecret: $('svSecret').value.trim() });
+    Object.assign(SV, strava, { editing: false }); renderStrava();
+  } catch (e) { toast(e.message); }
+};
+$('svCancel').onclick = () => { SV.editing = false; renderStrava(); };
+$('svKeys').onclick = () => { SV.editing = true; renderStrava(); };
+$('svGo').onclick = () => {
+  if (S.ride && !S.paused) return toast('Pause or end your ride before connecting Strava');
+  saveDraft(); location.href = '/strava/connect';
+};
+$('svAuto').onclick = async () => {
+  try { Object.assign(SV, (await stravaCall('/api/strava/auto', { auto: !SV.auto })).strava); renderStrava(); }
+  catch (e) { toast(e.message); }
+};
+$('svOff').onclick = async () => {
+  try { Object.assign(SV, (await stravaCall('/api/strava/disconnect', {})).strava); renderStrava(); toast('Strava disconnected'); }
+  catch (e) { toast(e.message); }
+};
 $('tabSim').onclick = () => setOffMode('sim');
 $('tabRoute').onclick = () => setOffMode('route');
 $('planSelect').onchange = e => { W.preview = W.plans.find(p => p.file === e.target.value && !p.error) || null; renderWorkout(); };
