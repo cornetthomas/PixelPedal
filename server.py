@@ -5,6 +5,7 @@ Serves the app, saves rides, and reads training plans:
   data/world.json        world position + total world distance
   data/rides.json        one summary per ride (the ride log)
   data/rides/<id>.json   full per-second samples of each ride
+  data/strava.json       your Strava API keys and tokens (only if you connect Strava)
   plans/                 drop workout files here: .fit, .zwo, .erg, .mrc
 
 Run:  python3 server.py [port]     then open http://localhost:8000 in Chrome.
@@ -13,12 +14,18 @@ import errno
 import json
 import os
 import re
+import secrets
 import socket
 import struct
 import subprocess
 import sys
 import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -265,6 +272,207 @@ def load_plans():
     return plans
 
 
+# ---------------------------------------------------------------------------
+# Strava sync. PixelPedal has no cloud, so each rider uses their own Strava API
+# application (www.strava.com/settings/api, callback domain "localhost").
+# Keys and tokens stay in data/strava.json on this computer.
+# ---------------------------------------------------------------------------
+STRAVA = os.path.join(DATA, "strava.json")
+STRAVA_API = "https://www.strava.com/api/v3"
+STRAVA_LOCK = threading.Lock()                        # one token refresh / upload at a time
+OAUTH_STATES = set()
+
+
+class StravaError(Exception):
+    pass
+
+
+def strava_cfg():
+    return read_json(STRAVA, {})
+
+
+def strava_public(cfg=None):
+    cfg = strava_cfg() if cfg is None else cfg
+    return {"configured": bool(cfg.get("client_id") and cfg.get("client_secret")),
+            "connected": bool(cfg.get("refresh_token")),
+            "athlete": cfg.get("athlete"), "auto": bool(cfg.get("auto")),
+            "clientId": cfg.get("client_id") or ""}
+
+
+def http_json(method, url, data=None, headers=None, raw=None):
+    """Call the Strava API; return parsed JSON or raise StravaError with Strava's message."""
+    body, hdrs = raw, dict(headers or {})
+    if data is not None:
+        body = urllib.parse.urlencode(data).encode()
+        hdrs["Content-Type"] = "application/x-www-form-urlencoded"
+    req = urllib.request.Request(url, data=body, method=method, headers=hdrs)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as res:
+            return json.loads(res.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            info = json.loads(e.read() or b"{}")
+            errs = "; ".join(f"{x.get('field', '')} {x.get('code', '')}".strip() for x in info.get("errors") or [])
+            msg = info.get("message", "") + (f" ({errs})" if errs else "")
+        except ValueError:
+            msg = ""
+        raise StravaError(f"Strava said {e.code}: {msg or e.reason}") from None
+    except (urllib.error.URLError, socket.timeout) as e:
+        raise StravaError(f"Could not reach Strava: {getattr(e, 'reason', e)}") from None
+
+
+def strava_save_tokens(cfg, tok):
+    cfg.update(access_token=tok["access_token"], refresh_token=tok["refresh_token"], expires_at=tok["expires_at"])
+    if tok.get("athlete"):
+        a = tok["athlete"]
+        cfg["athlete"] = {"id": a.get("id"), "name": f"{a.get('firstname', '')} {a.get('lastname', '')}".strip()}
+    write_json(STRAVA, cfg)
+
+
+def strava_token():
+    """A valid access token, refreshed when it is about to expire (they last 6 hours)."""
+    cfg = strava_cfg()
+    if not cfg.get("refresh_token"):
+        raise StravaError("Not connected to Strava")
+    if cfg.get("expires_at", 0) - 120 > time.time():
+        return cfg["access_token"]
+    tok = http_json("POST", "https://www.strava.com/oauth/token", {
+        "client_id": cfg["client_id"], "client_secret": cfg["client_secret"],
+        "grant_type": "refresh_token", "refresh_token": cfg["refresh_token"]})
+    strava_save_tokens(cfg, tok)
+    return tok["access_token"]
+
+
+def iso(dt):
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_iso(s):
+    return datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(timezone.utc).replace(microsecond=0)
+
+
+def ride_tcx(ride, samples):
+    """A TCX file (Garmin XML) with one trackpoint per second: time, distance, altitude, HR, cadence, power, speed."""
+    start = parse_iso(ride["start"])
+    alt, prev_km, pts = 100.0, 0.0, []
+    for s in samples:
+        km = float(s.get("km") or 0)
+        alt = max(0.0, alt + float(s.get("grade") or 0) / 100 * (km - prev_km) * 1000)
+        prev_km = km
+        x = [f"<Time>{iso(start + timedelta(seconds=int(s.get('t') or 0)))}</Time>",
+             f"<AltitudeMeters>{alt:.1f}</AltitudeMeters>", f"<DistanceMeters>{km * 1000:.1f}</DistanceMeters>"]
+        if s.get("hr"):
+            x.append(f"<HeartRateBpm><Value>{int(s['hr'])}</Value></HeartRateBpm>")
+        if s.get("cad") is not None:
+            x.append(f"<Cadence>{int(s['cad'])}</Cadence>")
+        x.append(f"<Extensions><ns3:TPX><ns3:Speed>{float(s.get('kmh') or 0) / 3.6:.2f}</ns3:Speed>"
+                 f"<ns3:Watts>{int(s.get('p') or 0)}</ns3:Watts></ns3:TPX></Extensions>")
+        pts.append("<Trackpoint>" + "".join(x) + "</Trackpoint>")
+    hr = ""
+    if ride.get("avgHr") and ride.get("maxHr"):
+        hr = (f"<AverageHeartRateBpm><Value>{ride['avgHr']}</Value></AverageHeartRateBpm>"
+              f"<MaximumHeartRateBpm><Value>{ride['maxHr']}</Value></MaximumHeartRateBpm>")
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2" '
+            'xmlns:ns3="http://www.garmin.com/xmlschemas/ActivityExtension/v2">'
+            f'<Activities><Activity Sport="Biking"><Id>{iso(start)}</Id><Lap StartTime="{iso(start)}">'
+            f'<TotalTimeSeconds>{int(ride.get("movingTimeS") or len(samples))}</TotalTimeSeconds>'
+            f'<DistanceMeters>{float(ride.get("distanceKm") or 0) * 1000:.1f}</DistanceMeters>'
+            f'<Calories>{int(ride.get("workKJ") or 0)}</Calories>{hr}'
+            '<Intensity>Active</Intensity><TriggerMethod>Manual</TriggerMethod>'
+            f'<Track>{"".join(pts)}</Track></Lap>'
+            '</Activity></Activities></TrainingCenterDatabase>').encode()
+
+
+def ride_title(ride):
+    if ride.get("plan"):
+        return f"PixelPedal · {ride['plan']['name']}"
+    h = datetime.fromisoformat(ride["start"].replace("Z", "+00:00")).astimezone().hour
+    part = "Morning" if 5 <= h < 12 else "Afternoon" if 12 <= h < 17 else "Evening" if 17 <= h < 22 else "Night"
+    return f"{part} ride in PixelPedal"
+
+
+def ride_description(ride):
+    bits = [f"{ride.get('avgPower')} W avg"]
+    if ride.get("normalizedPower"):
+        bits.append(f"{ride['normalizedPower']} W NP")
+    if ride.get("workKJ"):
+        bits.append(f"{ride['workKJ']} kJ")
+    p = ride.get("plan")
+    if p:
+        done = "completed" if p.get("completed") else "%s/%s steps" % (p.get("stepsDone"), p.get("steps"))
+        bits.append(f"plan {p['name']}: {done}")
+    return " · ".join(bits) + "\nRidden in PixelPedal."
+
+
+def multipart(fields, fname, content):
+    boundary = "----pixelpedal" + secrets.token_hex(12)
+    body = b"".join(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+                    for k, v in fields.items())
+    body += (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{fname}"\r\n'
+             'Content-Type: application/xml\r\n\r\n').encode() + content + f"\r\n--{boundary}--\r\n".encode()
+    return body, f"multipart/form-data; boundary={boundary}"
+
+
+def strava_upload(rid):
+    """Upload one saved ride; return its log entry with a `strava` record ({activityId} or {error})."""
+    path = os.path.join(RIDES_DIR, rid + ".json")
+    saved = read_json(path, None)
+    if not saved:
+        raise StravaError("Ride file not found")
+    ride, samples = saved["ride"], saved.get("samples") or []
+    if ride.get("demo"):
+        raise StravaError("Demo rides use fake data and are not uploaded")
+    if len(samples) < 2:
+        raise StravaError("This ride has no per-second data to upload")
+    if (ride.get("strava") or {}).get("activityId"):
+        return ride
+
+    auth = {"Authorization": f"Bearer {strava_token()}"}
+    body, ctype = multipart({"data_type": "tcx", "trainer": "1", "external_id": f"pixelpedal-{rid}",
+                             "name": ride_title(ride), "description": ride_description(ride)},
+                            rid + ".tcx", ride_tcx(ride, samples))
+    up = http_json("POST", STRAVA_API + "/uploads", raw=body, headers={**auth, "Content-Type": ctype})
+
+    result = None
+    for _ in range(30):                                # Strava processes uploads in the background
+        if up.get("activity_id"):
+            result = {"activityId": up["activity_id"]}
+            break
+        if up.get("error"):
+            dup = re.search(r"duplicate of .*?(\d{5,})", up["error"])
+            if not dup:
+                raise StravaError("Strava rejected the ride: " + re.sub(r"<[^>]+>", "", up["error"]))
+            result = {"activityId": int(dup.group(1)), "duplicate": True}
+            break
+        time.sleep(2)
+        up = http_json("GET", f"{STRAVA_API}/uploads/{up['id']}", headers=auth)
+    if result is None:
+        raise StravaError("Strava is still processing the upload: check your Strava feed in a minute")
+
+    if not result.get("duplicate"):
+        try:                                           # show it as a virtual ride, like other indoor apps
+            http_json("PUT", f"{STRAVA_API}/activities/{result['activityId']}",
+                      raw=json.dumps({"sport_type": "VirtualRide", "trainer": True}).encode(),
+                      headers={**auth, "Content-Type": "application/json"})
+        except StravaError:
+            pass
+    result["at"] = iso(datetime.now(timezone.utc))
+    ride["strava"] = result
+    write_json(path, saved)
+    log = read_json(LOG, [])
+    for r in log:
+        if r.get("id") == rid:
+            r["strava"] = result
+    write_json(LOG, log)
+    return ride
+
+
+CALLBACK_PAGE = """<!DOCTYPE html><meta charset="utf-8"><title>PixelPedal</title>
+<p style="font:16px -apple-system,sans-serif;margin:40px">%s</p>
+<script>setTimeout(() => location.replace('/'), %d)</script>"""
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=ROOT, **kwargs)
@@ -292,13 +500,120 @@ class Handler(SimpleHTTPRequestHandler):
             })
         if self.path == "/api/plans":
             return self.send_json(load_plans())
+        if self.path == "/api/strava":
+            return self.send_json(strava_public())
+        if self.path == "/strava/connect":
+            return self.strava_connect()
+        if self.path.startswith("/strava/callback"):
+            return self.strava_callback()
         return super().do_GET()
+
+    # --- Strava OAuth: the browser goes to Strava and comes back to /strava/callback
+    def redirect_uri(self):
+        return f"http://localhost:{self.server.server_address[1]}/strava/callback"
+
+    def send_page(self, msg, delay=1500, code=200):
+        body = (CALLBACK_PAGE % (msg, delay)).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def strava_connect(self):
+        cfg = strava_cfg()
+        if not cfg.get("client_id"):
+            return self.send_page("Add your Strava Client ID and Secret in PixelPedal first.", 3000, 400)
+        state = secrets.token_urlsafe(16)
+        OAUTH_STATES.add(state)
+        url = "https://www.strava.com/oauth/authorize?" + urllib.parse.urlencode({
+            "client_id": cfg["client_id"], "redirect_uri": self.redirect_uri(), "response_type": "code",
+            "approval_prompt": "auto", "scope": "activity:write", "state": state})
+        self.send_response(302)
+        self.send_header("Location", url)
+        self.end_headers()
+
+    def strava_callback(self):
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        arg = lambda k: (q.get(k) or [""])[0]
+        if arg("state") not in OAUTH_STATES:
+            return self.send_page("This Strava link has expired. Press Connect in PixelPedal again.", 3000, 400)
+        OAUTH_STATES.discard(arg("state"))
+        if arg("error") or not arg("code"):
+            return self.send_page("Strava was not connected.", 2000)
+        if "activity:write" not in arg("scope"):
+            return self.send_page("PixelPedal needs permission to upload activities. Press Connect again and "
+                                  "keep “Upload your activities” ticked.", 5000)
+        cfg = strava_cfg()
+        try:
+            with STRAVA_LOCK:
+                tok = http_json("POST", "https://www.strava.com/oauth/token", {
+                    "client_id": cfg.get("client_id"), "client_secret": cfg.get("client_secret"),
+                    "code": arg("code"), "grant_type": "authorization_code"})
+                strava_save_tokens(cfg, tok)
+        except (StravaError, KeyError) as e:
+            return self.send_page(f"Strava was not connected: {e}", 5000, 502)
+        name = (cfg.get("athlete") or {}).get("name") or "your account"
+        return self.send_page(f"Connected to Strava as {name}. Back to PixelPedal…")
+
+    def strava_post(self, body):
+        if self.path == "/api/strava/config":
+            cid = re.sub(r"\D", "", str(body.get("clientId", "")))
+            secret = re.sub(r"[^0-9A-Za-z]", "", str(body.get("clientSecret", "")))
+            if not cid or not secret:
+                return self.send_json({"ok": False, "error": "Enter both the Client ID and the Client Secret"}, 400)
+            with STRAVA_LOCK:
+                cfg = strava_cfg()
+                if cfg.get("client_id") != cid:        # another app: its tokens do not carry over
+                    cfg = {"auto": cfg.get("auto", False)}
+                cfg.update(client_id=cid, client_secret=secret)
+                write_json(STRAVA, cfg)
+            return self.send_json({"ok": True, "strava": strava_public(cfg)})
+
+        if self.path == "/api/strava/auto":
+            with STRAVA_LOCK:
+                cfg = strava_cfg()
+                cfg["auto"] = bool(body.get("auto"))
+                write_json(STRAVA, cfg)
+            return self.send_json({"ok": True, "strava": strava_public(cfg)})
+
+        if self.path == "/api/strava/disconnect":
+            with STRAVA_LOCK:
+                cfg = strava_cfg()
+                if cfg.get("access_token"):
+                    try:
+                        http_json("POST", "https://www.strava.com/oauth/deauthorize",
+                                  {"access_token": cfg["access_token"]})
+                    except StravaError:
+                        pass                           # forget the tokens locally anyway
+                for k in ("access_token", "refresh_token", "expires_at", "athlete"):
+                    cfg.pop(k, None)
+                write_json(STRAVA, cfg)
+            return self.send_json({"ok": True, "strava": strava_public(cfg)})
+
+        if self.path == "/api/strava/upload":
+            rid = re.sub(r"[^0-9A-Za-z_-]", "", str(body.get("id", "")))[:40]
+            try:
+                with STRAVA_LOCK:
+                    ride = strava_upload(rid)
+            except StravaError as e:
+                return self.send_json({"ok": False, "error": str(e)}, 502)
+            return self.send_json({"ok": True, "ride": ride})
+
+        self.send_error(404)
 
     def do_POST(self):
         try:
             body = self.read_body()
         except ValueError as e:
             return self.send_json({"ok": False, "error": str(e)}, 400)
+
+        if self.path.startswith("/api/strava/"):
+            # only PixelPedal's own page may use the Strava account, not other websites open in the browser
+            origin = urllib.parse.urlsplit(self.headers.get("Origin") or "").hostname
+            if origin not in (None, "localhost", "127.0.0.1", "::1"):
+                return self.send_json({"ok": False, "error": "forbidden"}, 403)
+            return self.strava_post(body)
 
         if self.path == "/api/rides":
             ride = body.get("ride") or {}

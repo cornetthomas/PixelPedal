@@ -20,6 +20,7 @@ saved as files on your own disk.
 - **The world**: an endless road through seven biomes (Meadows, Town, Forest, Lakes, Farmland, Mesas, Alpine), with bridges, a day and night cycle, and real climbs in the Alpine regions. It is the same world every time, and each ride picks up where the last one ended.
 - **Training plans**: drop workout files in the `plans/` folder (FIT, ZWO, ERG or MRC). Works with ERG on (the trainer follows the plan) or ERG off (you follow the targets).
 - **Ride log**: every ride is saved with a summary and per-second data.
+- **Strava sync** (optional): upload rides to Strava as Virtual Rides, automatically or one by one.
 - **Explore**: fly through the world at any speed to look around, without touching your rides.
 - **Demo**: fake trainer data, to try everything without a bike.
 
@@ -87,6 +88,24 @@ Pick a plan, press **Load plan**, then **Start ride**. During a plan:
 
 Four sample plans are included to try.
 
+## Strava
+
+PixelPedal can upload your rides to Strava. It has no server of its own, so it connects through your own Strava API app.
+You set this up once:
+
+1. Open [strava.com/settings/api](https://www.strava.com/settings/api) and create an app. Any name, website and icon will do.
+   Set **Authorization Callback Domain** to `localhost`.
+2. In PixelPedal's **Strava** panel, paste the app's **Client ID** and **Client Secret**, then press **Save keys**.
+3. Press **Connect with Strava** and allow uploads.
+
+After that:
+- turn on **Auto** to upload each ride when you end it;
+- or press **Upload to Strava** on a ride in the Ride log, older rides included;
+- uploaded rides show a **View on Strava** link. On Strava they are Virtual Rides, with power, cadence, heart rate, speed and distance.
+
+Demo rides are never uploaded. **Disconnect** revokes PixelPedal's access. The keys and access tokens are stored in
+`data/strava.json` on your computer and are only sent to Strava.
+
 ## Your data
 
 Everything PixelPedal saves stays in the PixelPedal folder:
@@ -96,8 +115,9 @@ Everything PixelPedal saves stays in the PixelPedal folder:
 | `data/rides.json` | Your ride log: one summary per ride. |
 | `data/rides/<date_time>.json` | Every second of each ride (power, cadence, heart rate, speed, grade, plan target). |
 | `data/world.json` | Where you are in the world, and your total world distance. |
+| `data/strava.json` | Only if you connect Strava: your Strava app keys and access tokens. |
 
-Back up the `data/` folder to keep your rides. Nothing is uploaded anywhere.
+Back up the `data/` folder to keep your rides. Nothing is uploaded anywhere unless you connect Strava.
 
 If a ride is interrupted (browser closed, computer asleep), it is restored, paused, the next time you open PixelPedal: press **Resume**, or **End ride** to save it.
 
@@ -111,7 +131,7 @@ If a ride is interrupted (browser closed, computer asleep), it is restored, paus
 ## Status
 
 Open beta. Not yet done or known gaps:
-- No export to Strava/Garmin yet (ride data is saved, an export is planned).
+- No Garmin Connect export yet (Strava sync is available).
 - Bluetooth FTMS trainers only (no ANT+).
 - Chrome and Edge only.
 
