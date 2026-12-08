@@ -1339,7 +1339,7 @@ async function uploadRide(id) {
 // =====================================================================
 //  RIDE CARD — a shareable PNG: the world where the ride ended + stats
 // =====================================================================
-const CARD_W = 1080, CARD_H = 1350, SCENE_W = 333, SCENE_H = 212, SCENE_S = 3;
+const CARD_W = 1080, CARD_H = 1350, SCENE_W = 333, SCENE_H = 248, SCENE_S = 3;
 const SANS = '-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",sans-serif', MONO = 'ui-monospace,"SF Mono",Menlo,monospace';
 let cardRide = null, cardBlob = null;
 
@@ -1411,16 +1411,14 @@ function drawCard(ride, samples) {
   tag(sx + 20, sy + sh - 106, 'World', `${(+ride.worldEndKm).toFixed(1)} km`);
   tag(sx + sw - 20, sy + sh - 106, part, biome, 'right');
 
-  // stats: 2 rows of 3
-  const hasHr = ride.avgHr != null;
+  // stats: one row of 3 (no time, FTP or heart rate on the card)
   const stats = [
-    ['Distance', (+ride.distanceKm).toFixed(1), 'km'], ['Time', fmtTime(ride.movingTimeS), ''], ['Avg power', ride.avgPower, 'W'],
-    ['NP', ride.normalizedPower ?? '—', ride.normalizedPower ? 'W' : ''], ['Climb', ride.ascentM, 'm'],
-    hasHr ? ['Avg HR', ride.avgHr, 'bpm'] : ['Work', ride.workKJ, 'kJ'],
+    ['Distance', (+ride.distanceKm).toFixed(1), 'km'], ['NP', ride.normalizedPower ?? '—', ride.normalizedPower ? 'W' : ''],
+    ['Climb', ride.ascentM, 'm'],
   ];
-  const gw = 18, cw = (CARD_W - 2 * M - 2 * gw - 8) / 3, ch = 96, gy = sy + sh + 34;
+  const gw = 18, cw = (CARD_W - 2 * M - (stats.length - 1) * gw - 8) / stats.length, ch = 96, gy = sy + sh + 34;
   stats.forEach(([lab, v, u], i) => {
-    const x = M + (i % 3) * (cw + gw), y = gy + Math.floor(i / 3) * (ch + gw);
+    const x = M + i * (cw + gw), y = gy;
     cardBox(g, x, y, cw, ch, '#f7f2e6', 5);
     cardLabel(g, lab, x + 18, y + 32);
     g.font = `850 40px ${SANS}`; g.fillStyle = HEX[INK]; g.textAlign = 'left';
@@ -1429,10 +1427,10 @@ function drawCard(ride, samples) {
   });
 
   // power profile, coloured by intensity
-  const py = gy + 2 * ch + 2 * gw + 6, ph = CARD_H - py - 40, pw = CARD_W - 2 * M - 8;
+  const py = gy + ch + gw + 6, ph = CARD_H - py - 40, pw = CARD_W - 2 * M - 8;
   cardBox(g, M, py, pw, ph, '#f7f2e6', 5);
-  const ftp = ride.ftp || 200;
-  cardLabel(g, `Power · FTP ${ftp} W`, M + 18, py + 30);
+  const ftp = ride.ftp || 200;                                 // only colours the bars; never printed
+  cardLabel(g, 'Power', M + 18, py + 30);
   if (samples.length > 1) {
     const n = Math.min(160, samples.length), bw = (pw - 36) / n, x0 = M + 18, base = py + ph - 16, top = py + 44;
     const bins = Array.from({ length: n }, (_, k) => {
@@ -1445,9 +1443,6 @@ function drawCard(ride, samples) {
       g.fillStyle = HEX[r < .75 ? SAGE : r < 1.05 ? BLUE : PINK];
       g.fillRect(x0 + k * bw, base - hgt, Math.max(1, bw - 1), hgt);
     });
-    const fy = base - ftp / max * (base - top);
-    g.strokeStyle = HEX[INK]; g.lineWidth = 2; g.setLineDash([8, 6]);
-    g.beginPath(); g.moveTo(x0, fy); g.lineTo(x0 + n * bw, fy); g.stroke(); g.setLineDash([]);
     g.fillStyle = HEX[INK]; g.fillRect(x0, base, n * bw, 3);
   } else {
     g.font = `600 22px ${SANS}`; g.fillStyle = '#6f6a63'; g.fillText('No per-second data for this ride', M + 18, py + ph / 2 + 10);
