@@ -21,6 +21,7 @@ saved as files on your own disk.
 - **Training plans**: drop workout files in the `plans/` folder (FIT, ZWO, ERG or MRC). Works with ERG on (the trainer follows the plan) or ERG off (you follow the targets).
 - **Ride log**: every ride is saved with a summary and per-second data.
 - **Strava sync** (optional): upload rides to Strava as Virtual Rides, automatically or one by one.
+- **Ride card**: a shareable image of each ride: the world where you finished, your stats and your power profile.
 - **Explore**: fly through the world at any speed to look around, without touching your rides.
 - **Demo**: fake trainer data, to try everything without a bike.
 
@@ -102,6 +103,10 @@ After that:
 - turn on **Auto** to upload each ride when you end it;
 - or press **Upload to Strava** on a ride in the Ride log, older rides included;
 - uploaded rides show a **View on Strava** link. On Strava they are Virtual Rides, with power, cadence, heart rate, speed and distance.
+
+**Ride card.** When a ride ends, PixelPedal shows a card for it (also under **Ride card** in the Ride log): the world
+where you finished, your stats and your power profile. **Download PNG** or **Copy image**, then **Open on Strava** and add
+it to the activity. Strava only lets its partner apps attach photos automatically, so this one step is manual.
 
 Demo rides are never uploaded. **Disconnect** revokes PixelPedal's access. The keys and access tokens are stored in
 `data/strava.json` on your computer and are only sent to Strava.
