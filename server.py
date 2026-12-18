@@ -5,6 +5,7 @@ Serves the app, saves rides, and reads training plans:
   data/world.json        world position + total world distance
   data/rides.json        one summary per ride (the ride log)
   data/rides/<id>.json   full per-second samples of each ride
+  (when signed in to an account, rides go to Supabase instead: see config.example.js)
   plans/                 drop workout files here: .fit, .zwo, .erg, .mrc
 
 Run:  python3 server.py [port]     then open http://localhost:8000 in Chrome.
@@ -292,6 +293,10 @@ class Handler(SimpleHTTPRequestHandler):
             })
         if self.path == "/api/plans":
             return self.send_json(load_plans())
+        m = re.fullmatch(r"/api/rides/([0-9A-Za-z_-]{1,40})", self.path)
+        if m:                                          # one ride with its samples (used to import into an account)
+            ride = read_json(os.path.join(RIDES_DIR, m.group(1) + ".json"), None)
+            return self.send_json(ride) if ride else self.send_json({"ok": False, "error": "no such ride"}, 404)
         return super().do_GET()
 
     def do_POST(self):
@@ -332,7 +337,7 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_error(404)
 
     def log_message(self, fmt, *args):
-        if "/api/" in (args[0] if args else ""):
+        if "/api/" in (str(args[0]) if args else ""):
             super().log_message(fmt, *args)
 
 
