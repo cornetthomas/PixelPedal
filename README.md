@@ -7,8 +7,9 @@ PixelPedal is a small indoor-cycling app. It connects to your smart trainer over
 and controls the trainer's resistance, while you ride through a procedurally generated, isometric
 pixel-art world printed in a risograph style.
 
-There is no account, no subscription and no cloud: everything runs on your own computer, and your rides are
-saved as files on your own disk.
+Out of the box there is no account and no cloud: everything runs on your own computer, and your rides are
+saved as files on your own disk. If you want, you can sign in with an account (backed by [Supabase](https://supabase.com))
+to keep your rides and world position in a database and use them from any computer. See [Accounts](#accounts-optional).
 
 ## Features
 
@@ -122,13 +123,56 @@ Everything PixelPedal saves stays in the PixelPedal folder:
 | `data/world.json` | Where you are in the world, and your total world distance. |
 | `data/strava.json` | Only if you connect Strava: your Strava app keys and access tokens. |
 
-Back up the `data/` folder to keep your rides. Nothing is uploaded anywhere unless you connect Strava.
+Back up the `data/` folder to keep your rides. Without an account, nothing is uploaded anywhere unless you connect Strava.
+## Accounts (optional)
+
+With an account, rides, their per-second data, your world position and your FTP are saved in a Supabase database
+instead of `data/`. Each rider only sees their own data (row level security).
+
+### Set up Supabase
+
+1. Create a project at [supabase.com](https://supabase.com).
+2. Create the tables: open **SQL Editor**, paste [`supabase/migrations/20261218000000_init.sql`](supabase/migrations/20261218000000_init.sql) and run it.
+   Then do the same with [`supabase/migrations/20261218010000_plans.sql`](supabase/migrations/20261218010000_plans.sql) (storage for training plans).
+   With the Supabase CLI you can instead run `supabase link` and `supabase db push`.
+3. In **Authentication → URL Configuration**, set the **Site URL** to `http://localhost:8000` (the link in the confirmation email goes there).
+   Under **Authentication → Providers → Email**, turn off **Confirm email** if you do not want to confirm new accounts.
+4. Copy `config.example.js` to `config.js` and fill in the project URL and the **anon** key from **Project Settings → API**.
+   `config.js` is not committed. Never put the `service_role` key in it: the page is public to anyone who opens it.
+5. Start PixelPedal. It asks you to sign in or create an account. **Ride without an account** keeps saving to `data/` as before.
+
+### How it behaves
+
+- **Sign in / Sign out** is in the top bar. You can't sign out during a ride.
+- **Rides saved before you signed in** (in `data/` or in the browser): the Ride log shows **Import N rides**. It copies them,
+  with their per-second data, into your account, and moves your world position forward if the local one was further.
+  The files in `data/` are left as they are.
+- **Strava** works the same when you're signed in: `server.py` sends the ride from your account to Strava, and the
+  **View on Strava** link is saved with the ride. Your Strava keys and tokens stay in `data/strava.json` on this computer.
+- **Offline:** if a ride can't be saved to your account (no internet), it is kept in the browser and sent the next time PixelPedal
+  opens or the connection comes back. Very long rides may only keep their summary in that case.
+
+| Table | What it holds |
+|---|---|
+| `rides` | One summary per ride. |
+| `ride_samples` | Every second of each ride. |
+| `world_state` | Your world position and total world distance. |
+| `profiles` | Your FTP. |
+
+**Training plans** are stored in a private Storage bucket, `plans`, in a folder of your own. Run
+[`supabase/migrations/20261218010000_plans.sql`](supabase/migrations/20261218010000_plans.sql) once to create it.
+When you're signed in, the Training plan panel shows your account's plans and the files in `plans/`. Plans only on this computer are marked
+**· this computer**: press **Upload N plans** to copy them to your account, or **Upload** to add workout files from anywhere.
+Plans are still read by `server.py`, so it must be running. To remove a plan from your account, delete it in
+**Storage → plans** in the Supabase dashboard.
 
 If a ride is interrupted (browser closed, computer asleep), it is restored, paused, the next time you open PixelPedal: press **Resume**, or **End ride** to save it.
 
 ## Troubleshooting
 
 - **My trainer does not show up.** Close every other trainer app (phone included), wake the trainer by pedalling, and check that Chrome is allowed to use Bluetooth (macOS: System Settings → Privacy & Security → Bluetooth). If it still does not appear, your trainer may not support FTMS.
+- **The Ride log says "Account · offline".** PixelPedal could not reach Supabase. Rides are kept in the browser and synced later.
+- **"Invalid login credentials" right after creating an account.** Confirm your email first (check your inbox), or turn off **Confirm email** in Supabase.
 - **The Ride log says "Browser only".** The page was not opened through `server.py`. Start PixelPedal as described above and use http://localhost:8000.
 - **404 errors in the terminal for `/api/...`.** Another program is serving port 8000 (often an old `python3 -m http.server`). Stop it, or run PixelPedal on another port.
 - **Resistance changes feel too strong or too weak in Route mode.** This is beta tuning. Please open an issue with your trainer model.

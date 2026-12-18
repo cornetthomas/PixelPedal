@@ -136,6 +136,22 @@
   .wosub{font-family:var(--mono);font-size:11px;font-weight:700;color:var(--muted);margin-top:2px}
   .wobar{height:8px;border:2px solid var(--ink);margin-top:6px;background:var(--paper)}
   .wobar i{display:block;height:100%;background:var(--ink);width:0}
+  .acct{font-family:var(--mono);font-size:11px;font-weight:700;color:var(--muted);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .acct[hidden],#btnAccount[hidden]{display:none}
+  .authwrap{position:fixed;inset:0;z-index:8;display:flex;align-items:center;justify-content:center;background:#efe8d8d9;backdrop-filter:blur(2px)}
+  .authwrap[hidden]{display:none}
+  .authcard{width:min(360px,92vw);padding:22px;display:flex;flex-direction:column;gap:12px}
+  .authcard .sub{color:var(--muted);font-size:13px;font-weight:600;line-height:1.4;margin:0}
+  .authcard input{width:100%;background:var(--paper);color:var(--ink);border:2px solid var(--ink);border-radius:3px;padding:9px 10px;font:inherit;font-weight:700}
+  .authcard button[type=submit]{padding:11px 0;font-size:15px}
+  .authmsg{font-size:12px;font-weight:700;min-height:1em}
+  .authmsg.err{color:#b0504e}
+  .linkbtn{background:none;border:0;box-shadow:none;padding:2px 0;font-size:12px;color:var(--muted);text-decoration:underline;text-align:left}
+  .linkbtn:active:not(:disabled){transform:none;box-shadow:none}
+  #btnImport{width:100%;margin-bottom:10px}
+  #btnImport[hidden]{display:none}
+  #btnPlanSync{width:100%;margin-top:10px;font-size:12px}
+  #btnPlanSync[hidden],#btnPlanUpload[hidden]{display:none}
   @media (max-width:1300px){.grid{grid-template-columns:repeat(4,1fr)}}
   @media (max-width:900px){main{grid-template-columns:1fr}.hudright .v{font-size:22px}.power{font-size:44px}}
 </style>
@@ -149,6 +165,8 @@
   <div class="worldTag">WORLD <b id="hdrWorld">0.00</b> km</div>
   <button id="btnExplore">Explore</button>
   <button id="btnDemo">Demo</button>
+  <span class="acct" id="acctEmail" hidden></span>
+  <button id="btnAccount" hidden>Sign in</button>
 </header>
 
 <main>
@@ -236,7 +254,9 @@
 
     <div class="card panel">
       <div class="panelhead"><span class="label">Training plan</span>
-        <span class="planbtns"><button id="btnPlanFolder" class="mini" title="Open the plans folder">Folder</button><button id="btnPlanReload" class="mini" title="Rescan the plans folder">Reload</button></span></div>
+        <span class="planbtns"><button id="btnPlanFolder" class="mini" title="Open the plans folder">Folder</button><button id="btnPlanUpload" class="mini" title="Add workout files to your account" hidden>Upload</button><button id="btnPlanReload" class="mini" title="Rescan the plans folder and your account">Reload</button></span></div>
+      <input type="file" id="planFile" accept=".fit,.zwo,.erg,.mrc" multiple hidden>
+      <button id="btnPlanSync" hidden></button>
       <select id="planSelect"></select>
       <div class="planinfo" id="planInfo"></div>
       <canvas id="planChart"></canvas>
@@ -252,6 +272,7 @@
         <div><span class="label">World</span><b id="vWorldKm">0.0 km</b></div>
         <div><span class="label">Rides</span><b id="vRideCount">0</b></div>
       </div>
+      <button id="btnImport" hidden></button>
       <ul id="rideList"></ul>
     </div>
 
@@ -281,6 +302,19 @@
   </aside>
 </main>
 
+<div class="authwrap" id="auth" hidden>
+  <form class="card authcard" id="authForm">
+    <div class="brand"><i></i>PIXELPEDAL</div>
+    <p class="sub" id="authSub">Sign in to keep your rides and world position in your account, on any computer.</p>
+    <input type="email" id="authEmail" required autocomplete="email" placeholder="Email">
+    <input type="password" id="authPass" required minlength="6" autocomplete="current-password" placeholder="Password">
+    <div class="authmsg" id="authMsg"></div>
+    <button type="submit" class="primary" id="authSubmit">Sign in</button>
+    <button type="button" class="linkbtn" id="authSwitch">No account yet? Create one</button>
+    <button type="button" class="linkbtn" id="authOffline">Ride without an account (saved on this computer)</button>
+  </form>
+</div>
+
 <div id="toast"></div>
 
 <div id="cardModal" hidden>
@@ -295,6 +329,7 @@
     <div id="cardHint"></div>
   </div>
 </div>
+<script src="config.js"></script>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -502,17 +537,52 @@ function woTick(moving) {                                   // once a second, wh
   else syncWorkout();
 }
 
+// Plans come from the plans/ folder and, when signed in, from the account (Storage bucket "plans", one folder per user).
+// Both are parsed by server.py. A plan in both places is shown once, from the account.
+const PLAN_RE = /\.(fit|zwo|erg|mrc)$/i;
+const planName = f => f.replace(/[^\w .()+-]/g, '_');          // a safe Storage key, same rule for upload and compare
+W.localOnly = [];
+
+async function parsePlan(name, body) {
+  try { return await (await fetch('/api/plans/parse?name=' + encodeURIComponent(name), { method: 'POST', body })).json(); }
+  catch { return { file: name, name, error: 'could not read' }; }
+}
+async function cloudPlans() {
+  const { data, error } = await sb.storage.from('plans').list(user.id, { limit: 1000, sortBy: { column: 'name', order: 'asc' } });
+  if (error) { toast('Could not load the plans in your account'); return []; }
+  return Promise.all(data.filter(o => PLAN_RE.test(o.name)).map(async o => {
+    const { data: blob, error } = await sb.storage.from('plans').download(`${user.id}/${o.name}`);
+    return error ? { file: o.name, name: o.name, error: 'could not download' } : { ...(await parsePlan(o.name, blob)), cloud: true };
+  }));
+}
+async function uploadPlan(name, body) {
+  const { error } = await sb.storage.from('plans').upload(`${user.id}/${planName(name)}`, body, { upsert: true, contentType: 'application/octet-stream' });
+  if (error) toast(`Could not upload ${name}: ${error.message}`);
+  return !error;
+}
+
 async function loadPlans() {
   const sel = $('planSelect');
-  if (store !== 'disk') { sel.innerHTML = '<option>Start server.py to use plans</option>'; renderWorkout(); return; }
-  try { W.plans = await (await fetch('/api/plans', { cache: 'no-store' })).json(); } catch { W.plans = []; }
+  if (!serverUp) { sel.innerHTML = '<option>Start server.py to use plans</option>'; renderWorkout(); return; }
+  let local = [];
+  try { local = await (await fetch('/api/plans', { cache: 'no-store' })).json(); } catch {}
+  const cloud = store === 'cloud' ? await cloudPlans() : [];
+  const have = new Set(cloud.map(p => p.file));
+  const only = local.filter(p => !have.has(planName(p.file)));
+  W.localOnly = store === 'cloud' ? only.filter(p => !p.error) : [];
+  W.plans = [...cloud, ...only.map(p => ({ ...p, localOnly: store === 'cloud' }))]
+    .sort((a, b) => (a.name || a.file).localeCompare(b.name || b.file, undefined, { sensitivity: 'base' }));
   const keep = W.preview?.file;
   sel.innerHTML = '<option value="">Choose a plan…</option>' + W.plans.map(p =>
-    `<option value="${esc(p.file)}" ${p.error ? 'disabled' : ''}>${esc(p.name || p.file)}${p.error ? ' (could not read)' : ''}</option>`).join('');
+    `<option value="${esc(p.file)}" ${p.error ? 'disabled' : ''}>${esc(p.name || p.file)}${p.error ? ' (could not read)' : p.localOnly ? ' · this computer' : ''}</option>`).join('');
   W.preview = W.plans.find(p => p.file === keep && !p.error) || null;
   sel.value = W.preview?.file || '';
   const bad = W.plans.filter(p => p.error);
   if (bad.length) toast(`Could not read ${bad.map(p => p.file).join(', ')}: ${bad[0].error}`);
+  const n = W.localOnly.length, b = $('btnPlanSync');
+  b.hidden = !n; b.disabled = false;
+  b.textContent = `Upload ${n} plan${n === 1 ? '' : 's'} from the plans folder to your account`;
+  $('btnPlanUpload').hidden = store !== 'cloud';
   renderWorkout();
 }
 
@@ -523,10 +593,10 @@ function renderWorkout() {
   $('btnPlanGo').disabled = !W.plan && !W.preview;
   $('btnPlanSkip').disabled = !wo;
   $('btnPlanSkip').textContent = wo && st?.dur === 'open' ? 'Next ▸' : 'Skip';
-  $('planSelect').disabled = !!W.plan || store !== 'disk';
+  $('planSelect').disabled = !!W.plan || !serverUp;
   $('planInfo').textContent = p
     ? `${fmtTime(Math.round(planTotal(p)))} · ${p.steps.length} steps${W.plan && !S.ride ? ' · starts with your ride' : ''}${W.done ? ' · done' : ''}${p.description ? ' · ' + p.description : ''}`
-    : store === 'disk' && !W.plans.length ? 'No plans yet: put FIT, ZWO, ERG or MRC files in the plans folder, then Reload' : '';
+    : serverUp && !W.plans.length ? 'No plans yet: put FIT, ZWO, ERG or MRC files in the plans folder, then Reload' : '';
   drawPlanChart(p);
 
   $('woTag').hidden = !wo;
@@ -1199,16 +1269,193 @@ function frame(t) {
 //  RIDES — start / end, autosaved draft, log written to disk by server.py
 // =====================================================================
 let store = 'disk', rides = [], draftTick = 0;
+let serverUp = false, diskState = null;   // is server.py answering, and what it holds in data/
+
+// ---------- account (Supabase) ----------
+// Set up in config.js (copy config.example.js). Without it PixelPedal stays fully local, as before.
+const CFG = window.PIXELPEDAL_CONFIG || {};
+const cloudOn = !!(CFG.supabaseUrl && CFG.supabaseAnonKey);
+let sb = null, user = null;
+
+function loadScript(src) {
+  return new Promise((ok, fail) => { const el = document.createElement('script'); el.src = src; el.onload = ok; el.onerror = fail; document.head.append(el); });
+}
+
+async function initAuth() {
+  if (!cloudOn) return false;
+  try {
+    await loadScript('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2');
+    sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey);
+    const { data } = await sb.auth.getSession();
+    user = data.session?.user || null;
+  } catch {
+    toast('Could not reach your account: rides are saved on this computer for now');
+    return false;
+  }
+  $('btnAccount').hidden = false;
+  if (user) return signedInUI(), true;
+  if (localStorage.pedalOffline === '1') return false;
+  return showAuth();
+}
+
+function signedInUI() {
+  $('acctEmail').hidden = false; $('acctEmail').textContent = user.email; $('acctEmail').title = user.email;
+  $('btnAccount').textContent = 'Sign out';
+}
+
+// Shows the sign-in card; resolves true once signed in, false if the rider goes on without an account.
+function showAuth() {
+  let signUp = false;
+  const form = $('authForm'), msg = (t, err) => { $('authMsg').textContent = t; $('authMsg').className = 'authmsg' + (err ? ' err' : ''); };
+  const mode = () => {
+    $('authSubmit').textContent = signUp ? 'Create account' : 'Sign in';
+    $('authSwitch').textContent = signUp ? 'Have an account? Sign in' : 'No account yet? Create one';
+    $('authPass').autocomplete = signUp ? 'new-password' : 'current-password';
+    msg('');
+  };
+  mode(); $('auth').hidden = false; $('authEmail').focus();
+  return new Promise(done => {
+    $('authSwitch').onclick = () => { signUp = !signUp; mode(); };
+    $('authOffline').onclick = () => { localStorage.pedalOffline = '1'; $('auth').hidden = true; done(false); };
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const email = $('authEmail').value.trim(), password = $('authPass').value;
+      $('authSubmit').disabled = true; msg(signUp ? 'Creating your account…' : 'Signing in…');
+      const { data, error } = signUp
+        ? await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } })
+        : await sb.auth.signInWithPassword({ email, password });
+      $('authSubmit').disabled = false;
+      if (error) return msg(error.message, true);
+      if (!data.session) { signUp = false; mode(); return msg('Check your email and click the link to confirm your account, then sign in.'); }
+      user = data.session.user;
+      localStorage.removeItem('pedalOffline');
+      $('auth').hidden = true; $('authPass').value = '';
+      signedInUI(); done(true);
+    };
+  });
+}
+
+$('btnAccount').onclick = async () => {
+  if (S.ride) return toast('End your ride first');
+  if (user) { await sb.auth.signOut(); location.reload(); }
+  else { localStorage.removeItem('pedalOffline'); location.reload(); }
+};
+
+// Supabase returns at most 1000 rows a request: page through the ride log.
+async function cloudRides() {
+  const out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from('rides').select('summary').order('started_at').range(from, from + 999);
+    if (error) throw error;
+    out.push(...data.map(r => r.summary));
+    if (data.length < 1000) return out;
+  }
+}
+
+const cacheKey = () => 'pedalCloud_' + user.id;
+const pendKey = () => 'pedalPending_' + user.id;
+
+async function loadCloud() {
+  store = 'cloud';
+  try {
+    const [w, p, list] = await Promise.all([
+      sb.from('world_state').select('position').maybeSingle(),
+      sb.from('profiles').select('ftp').maybeSingle(),
+      cloudRides(),
+    ]);
+    if (w.error) throw w.error;
+    if (p.error) throw p.error;
+    camX = +w.data?.position || 0;
+    rides = list;
+    if (p.data?.ftp) { S.ftp = p.data.ftp; localStorage.pedalFtp = S.ftp; $('inFtp').value = S.ftp; }
+    else sb.from('profiles').upsert({ user_id: user.id, ftp: clamp(Math.round(S.ftp), 50, 600) }).then(() => {});   // first sign-in: keep this computer's FTP
+    $('storeStatus').textContent = 'Saving to account';
+  } catch {
+    // offline: carry on from the last copy, so a new ride never resets the world to 0
+    const c = JSON.parse(localStorage[cacheKey()] || 'null');
+    camX = +c?.camX || 0; rides = c?.rides || [];
+    $('storeStatus').textContent = 'Account · offline';
+    toast('Could not load your account: showing the last copy on this computer');
+  }
+  pendingRides().forEach(x => { if (!rides.some(r => r.id === x.ride.id)) rides.push(x.ride); });
+  cacheCloud();
+}
+function cacheCloud() { try { localStorage[cacheKey()] = JSON.stringify({ camX, rides }); } catch {} }
+
+async function cloudSave(ride, samples, world) {
+  const { error } = await sb.rpc('save_ride', { ride, samples, world });
+  return !error;
+}
+
+// rides that could not reach the account yet: kept on this computer and sent again later
+const pendingRides = () => { try { return JSON.parse(localStorage[pendKey()] || '[]'); } catch { return []; } };
+function queuePending(item) {
+  const q = pendingRides().filter(x => x.ride.id !== item.ride.id);
+  try { localStorage[pendKey()] = JSON.stringify([...q, item]); return true; } catch {}
+  try { localStorage[pendKey()] = JSON.stringify([...q, { ...item, samples: [] }]); } catch {}   // too big: keep the summary at least
+  return false;
+}
+let flushing = false;
+async function flushPending() {
+  if (store !== 'cloud' || flushing) return;
+  const q = pendingRides(); if (!q.length) return;
+  flushing = true;
+  const left = [];
+  for (const x of q) if (!(await cloudSave(x.ride, x.samples, x.world))) left.push(x);
+  flushing = false;
+  try { localStorage[pendKey()] = JSON.stringify(left); } catch {}
+  if (left.length < q.length) { toast(`${q.length - left.length} ride(s) synced to your account`); $('storeStatus').textContent = 'Saving to account'; }
+}
+addEventListener('online', flushPending);
+
+// ---------- import rides saved before signing in ----------
+function importable() {
+  if (store !== 'cloud') return [];
+  const have = new Set(rides.map(r => r.id)), out = [];
+  for (const r of diskState?.rides || []) if (!have.has(r.id)) { have.add(r.id); out.push({ ride: r, disk: true }); }
+  let local = []; try { local = JSON.parse(localStorage.pedalRides || '[]'); } catch {}
+  for (const r of local) if (!have.has(r.id)) { have.add(r.id); out.push({ ride: r, disk: false }); }
+  return out;
+}
+function renderImport() {
+  const n = importable().length, b = $('btnImport');
+  b.hidden = !n; b.disabled = false;
+  b.textContent = `Import ${n} ride${n === 1 ? '' : 's'} saved on this computer`;
+}
+$('btnImport').onclick = async () => {
+  const list = importable(); if (!list.length) return;
+  const b = $('btnImport'); b.disabled = true;
+  let done = 0;
+  for (const { ride, disk } of list) {
+    b.textContent = `Importing ${done + 1} of ${list.length}…`;
+    let samples = [];
+    if (disk) try { samples = (await (await fetch('/api/rides/' + encodeURIComponent(ride.id), { cache: 'no-store' })).json()).samples || []; } catch {}
+    if (!(await cloudSave(ride, samples, null))) break;
+    rides.push(ride); done++;
+  }
+  rides.sort((a, b) => a.start < b.start ? -1 : 1);
+  // a new account starts at km 0: carry on from where the local world was, if that is further
+  const localPos = Math.max(+diskState?.world?.position || 0, +localStorage.pedalWorld || 0);
+  if (!S.ride && localPos > camX) {
+    const { error } = await sb.from('world_state').upsert({ user_id: user.id, position: localPos, total_km: +(localPos * TILE_M / 1000).toFixed(3), updated_at: new Date().toISOString() });
+    if (!error) camX = localPos;
+  }
+  cacheCloud(); renderRides(); renderImport(); render();
+  toast(done === list.length ? `Imported ${done} ride${done === 1 ? '' : 's'}` : `Imported ${done} of ${list.length}: try again to send the rest`);
+};
 
 async function loadState() {
   try {
     const res = await fetch('/api/state', { cache: 'no-store' });
     if (!res.ok) throw new Error(res.status);
-    const st = await res.json();
-    camX = +st.world?.position || 0;
-    rides = st.rides || [];
+    diskState = await res.json(); serverUp = true;
+  } catch {}
+  if (await initAuth()) await loadCloud();
+  else if (serverUp) {
+    camX = +diskState.world?.position || 0;
+    rides = diskState.rides || [];
     $('storeStatus').textContent = 'Saving to data/';
-  } catch {
+  } else {
     store = 'local';
     camX = +localStorage.pedalWorld || 0;
     rides = JSON.parse(localStorage.pedalRides || '[]');
@@ -1216,9 +1463,10 @@ async function loadState() {
     toast('Not saving to disk: start the app with  python3 server.py');
   }
   await loadPlans();
-  if (store === 'disk') await loadStrava(); else $('svPanel').hidden = true;
+  if (serverUp) await loadStrava(); else $('svPanel').hidden = true;
   restoreDraft();
-  renderRides(); updateRideUI(); syncWorkout();
+  renderRides(); updateRideUI(); syncWorkout(); renderImport();
+  flushPending();
 }
 
 function saveDraft() {
@@ -1270,25 +1518,37 @@ async function endRide() {
     demo: !!R.demo,
   };
   const world = { position: camX, totalKm: +worldKm().toFixed(3), updated: ride.end };
-  let saved = false;
-  if (store === 'disk') {
-    try {
-      const res = await fetch('/api/rides', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ride, samples: R.all, world }) });
-      saved = res.ok;
-    } catch {}
-  }
-  localStorage.pedalWorld = camX;
-  if (!saved) {
-    const local = JSON.parse(localStorage.pedalRides || '[]'); local.push(ride);
-    localStorage.pedalRides = JSON.stringify(local);
+  let saved = false, msg;
+  if (store === 'cloud') {
+    saved = await cloudSave(ride, R.all, world);
+    if (!saved) {
+      const full = queuePending({ ride, samples: R.all, world });
+      $('storeStatus').textContent = 'Account · offline';
+      msg = full ? 'Ride kept on this computer: it is sent to your account when you are back online'
+                 : 'Ride summary kept on this computer (too big for the per-second data): it syncs when you are back online';
+    }
+  } else {
+    if (store === 'disk') {
+      try {
+        const res = await fetch('/api/rides', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ride, samples: R.all, world }) });
+        saved = res.ok;
+      } catch {}
+    }
+    localStorage.pedalWorld = camX;
+    if (!saved) {
+      const local = JSON.parse(localStorage.pedalRides || '[]'); local.push(ride);
+      localStorage.pedalRides = JSON.stringify(local);
+      msg = 'Saved in the browser only: start server.py to save to disk';
+    }
   }
   rides.push(ride);
+  if (store === 'cloud') cacheCloud();
   S.ride = null; S.paused = false;
   localStorage.removeItem('pedalDraft');
   Object.assign(R, freshR());
   resetWorkout();
   updateRideUI(); renderRides(); syncWorkout(); render();
-  toast(saved ? `Ride saved: ${ride.distanceKm.toFixed(2)} km, ${fmtTime(ride.movingTimeS)}` : 'Saved in the browser only: start server.py to save to disk');
+  toast(saved ? `Ride saved: ${ride.distanceKm.toFixed(2)} km, ${fmtTime(ride.movingTimeS)}` : msg);
   if (saved && SV.connected && SV.auto && !ride.demo) setTimeout(() => uploadRide(ride.id), 1500);
   openCard(ride.id);
 }
@@ -1326,9 +1586,16 @@ async function uploadRide(id) {
   if (uploading.has(id)) return;
   uploading.add(id); renderRides();
   try {
-    const { ride } = await stravaCall('/api/strava/upload', { id });
+    // signed in, the ride is not on disk: send it, then keep the Strava link in the account
+    const mine = store === 'cloud' ? rides.find(r => r.id === id) : null;
+    const { ride } = await stravaCall('/api/strava/upload', mine ? { id, ride: mine, samples: await rideSamples(id) } : { id });
     const i = rides.findIndex(r => r.id === id);
     if (i >= 0) rides[i] = { ...rides[i], strava: ride.strava };
+    if (mine) {
+      const { error } = await sb.from('rides').update({ summary: rides[i] }).eq('user_id', user.id).eq('id', id);
+      if (error) toast('Uploaded to Strava, but could not save the link in your account');
+      cacheCloud();
+    }
     toast(ride.strava?.duplicate ? 'Already on Strava: linked to the existing activity' : 'Uploaded to Strava');
   } catch (e) {
     toast('Strava upload failed: ' + e.message);
@@ -1448,12 +1715,23 @@ function drawCard(ride, samples) {
   return c;
 }
 
+// a ride's per-second data, wherever it is kept
+async function rideSamples(id) {
+  try {
+    if (store === 'cloud') {
+      const queued = pendingRides().find(x => x.ride.id === id);
+      if (queued?.samples?.length) return queued.samples;
+      const { data, error } = await sb.from('ride_samples').select('samples').eq('ride_id', id).maybeSingle();
+      return error ? [] : data?.samples || [];
+    }
+    if (store === 'disk') return (await (await fetch('/api/rides/' + encodeURIComponent(id), { cache: 'no-store' })).json()).samples || [];
+  } catch {}
+  return [];
+}
+
 async function openCard(id) {
   const ride = rides.find(r => r.id === id); if (!ride) return;
-  let samples = [];
-  if (store === 'disk') {
-    try { samples = (await (await fetch(`/data/rides/${encodeURIComponent(id)}.json`, { cache: 'no-store' })).json()).samples || []; } catch {}
-  }
+  const samples = await rideSamples(id);
   const c = drawCard(ride, samples);
   cardRide = ride.id;
   cardBlob = await new Promise(res => c.toBlob(res, 'image/png'));
@@ -1495,7 +1773,7 @@ function stravaBits(r) {
     a.href = `https://www.strava.com/activities/${r.strava.activityId}`; a.textContent = 'View on Strava ↗';
     return a;
   }
-  if (!SV.connected || r.demo || store !== 'disk') return null;
+  if (!SV.connected || r.demo || !serverUp) return null;
   const b = document.createElement('button'); b.className = 'mini sv';
   b.disabled = uploading.has(r.id); b.textContent = b.disabled ? 'Uploading…' : 'Upload to Strava';
   b.onclick = () => uploadRide(r.id);
@@ -1742,14 +2020,41 @@ $('btnPlanGo').onclick = () => {
 };
 $('btnPlanSkip').onclick = () => { woAdvance(); saveDraft(); };
 $('btnPlanReload').onclick = () => loadPlans();
+$('btnPlanUpload').onclick = () => $('planFile').click();
+$('planFile').onchange = async e => {
+  const files = [...e.target.files].filter(f => PLAN_RE.test(f.name)); e.target.value = '';
+  if (!files.length) return toast('Choose .fit, .zwo, .erg or .mrc files');
+  let ok = 0; for (const f of files) if (await uploadPlan(f.name, f)) ok++;
+  if (ok) toast(`${ok} plan${ok === 1 ? '' : 's'} added to your account`);
+  loadPlans();
+};
+$('btnPlanSync').onclick = async () => {
+  const list = W.localOnly, b = $('btnPlanSync'); b.disabled = true;
+  let ok = 0;
+  for (const p of list) {
+    b.textContent = `Uploading ${ok + 1} of ${list.length}…`;
+    try {
+      const res = await fetch('/plans/' + encodeURIComponent(p.file), { cache: 'no-store' });
+      if (res.ok && await uploadPlan(p.file, await res.blob())) ok++;
+    } catch {}
+  }
+  toast(ok === list.length ? `Uploaded ${ok} plan${ok === 1 ? '' : 's'}` : `Uploaded ${ok} of ${list.length}: try again for the rest`);
+  loadPlans();
+};
 $('btnPlanFolder').onclick = async () => {
-  if (store !== 'disk') return toast('Start the app with python3 server.py to use the plans folder');
+  if (!serverUp) return toast('Start the app with python3 server.py to use the plans folder');
   try { await fetch('/api/plans/open', { method: 'POST' }); } catch { toast('Could not open the folder'); }
 };
 $('steps').onclick = e => { const s = e.target.closest('[data-step]'); if (s) adjust(+s.dataset.step); };
 $('presets').onclick = e => { const s = e.target.closest('[data-set]'); if (s) adjust(0, +s.dataset.set); };
 $('inFtp').value = S.ftp;
-$('inFtp').onchange = e => { S.ftp = Math.max(50, +e.target.value || 200); localStorage.pedalFtp = S.ftp; renderTarget(); render(); };
+$('inFtp').onchange = async e => {
+  S.ftp = clamp(Math.round(+e.target.value || 200), 50, 600); e.target.value = S.ftp; localStorage.pedalFtp = S.ftp; renderTarget(); render();
+  if (store === 'cloud') {
+    const { error } = await sb.from('profiles').upsert({ user_id: user.id, ftp: S.ftp, updated_at: new Date().toISOString() });
+    if (error) toast('FTP saved on this computer only: could not reach your account');
+  }
+};
 // ---------- explore ----------
 const exKmh = v => Math.round(10 * 400 ** (v / 100));          // slider is log scale: 10 – 4000 km/h
 function toggleExplore(force) {

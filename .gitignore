@@ -1,6 +1,9 @@
 # your own rides and world position: personal, never committed
 data/
 
+# your Supabase project settings (copy config.example.js)
+config.js
+
 # python
 __pycache__/
 *.pyc

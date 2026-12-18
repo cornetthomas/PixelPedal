@@ -6,7 +6,9 @@ Serves the app, saves rides, and reads training plans:
   data/rides.json        one summary per ride (the ride log)
   data/rides/<id>.json   full per-second samples of each ride
   data/strava.json       your Strava API keys and tokens (only if you connect Strava)
+  (when signed in to an account, rides go to Supabase instead: see config.example.js)
   plans/                 drop workout files here: .fit, .zwo, .erg, .mrc
+                         (signed in, plans also live in the account and are parsed via /api/plans/parse)
 
 Run:  python3 server.py [port]     then open http://localhost:8000 in Chrome.
 """
@@ -27,6 +29,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(ROOT, "data")
@@ -248,27 +251,36 @@ def parse_erg(text, fname):
     return {"name": name, "description": "", "steps": steps}
 
 
+PLAN_EXTS = (".fit", ".zwo", ".erg", ".mrc")
+
+
+def parse_plan(data, fname):
+    """Parse one workout file's bytes. Returns the plan, or {file, name, error} if it can't be read."""
+    stem, ext = os.path.splitext(fname)
+    ext = ext.lower()
+    try:
+        if ext == ".fit":
+            plan = parse_fit(data, stem)
+        elif ext == ".zwo":
+            plan = parse_zwo(data.decode("utf-8", "replace"), stem)
+        elif ext in (".erg", ".mrc"):
+            plan = parse_erg(data.decode("utf-8", "replace"), stem)
+        else:
+            raise ValueError("not a workout file (.fit, .zwo, .erg or .mrc)")
+        plan.update(file=fname, format=ext[1:])
+        return plan
+    except Exception as e:  # one bad file must not hide the others
+        return {"file": fname, "name": stem, "error": str(e)}
+
+
 def load_plans():
     plans = []
     for fname in sorted(os.listdir(PLANS), key=str.lower):
         path = os.path.join(PLANS, fname)
-        ext = os.path.splitext(fname)[1].lower()
-        if not os.path.isfile(path) or ext not in (".fit", ".zwo", ".erg", ".mrc"):
+        if not os.path.isfile(path) or os.path.splitext(fname)[1].lower() not in PLAN_EXTS:
             continue
-        stem = os.path.splitext(fname)[0]
-        try:
-            with open(path, "rb") as f:
-                data = f.read()
-            if ext == ".fit":
-                plan = parse_fit(data, stem)
-            elif ext == ".zwo":
-                plan = parse_zwo(data.decode("utf-8", "replace"), stem)
-            else:
-                plan = parse_erg(data.decode("utf-8", "replace"), stem)
-            plan.update(file=fname, format=ext[1:])
-            plans.append(plan)
-        except Exception as e:  # one bad file must not hide the others
-            plans.append({"file": fname, "name": stem, "error": str(e)})
+        with open(path, "rb") as f:
+            plans.append(parse_plan(f.read(), fname))
     return plans
 
 
@@ -411,13 +423,15 @@ def multipart(fields, fname, content):
     return body, f"multipart/form-data; boundary={boundary}"
 
 
-def strava_upload(rid):
-    """Upload one saved ride; return its log entry with a `strava` record ({activityId} or {error})."""
+def strava_upload(rid, given=None):
+    """Upload one ride; return its log entry with a `strava` record ({activityId} or {error}).
+    `given` is {ride, samples} for a ride kept in an account: it is not on disk, and nothing is written."""
     path = os.path.join(RIDES_DIR, rid + ".json")
-    saved = read_json(path, None)
-    if not saved:
+    saved = given if given else read_json(path, None)
+    if not saved or not isinstance(saved.get("ride"), dict):
         raise StravaError("Ride file not found")
     ride, samples = saved["ride"], saved.get("samples") or []
+    ride["id"] = rid
     if ride.get("demo"):
         raise StravaError("Demo rides use fake data and are not uploaded")
     if len(samples) < 2:
@@ -456,6 +470,8 @@ def strava_upload(rid):
             pass
     result["at"] = iso(datetime.now(timezone.utc))
     ride["strava"] = result
+    if given:
+        return ride
     write_json(path, saved)
     log = read_json(LOG, [])
     for r in log:
@@ -497,6 +513,10 @@ class Handler(SimpleHTTPRequestHandler):
             })
         if self.path == "/api/plans":
             return self.send_json(load_plans())
+        m = re.fullmatch(r"/api/rides/([0-9A-Za-z_-]{1,40})", self.path)
+        if m:                                          # one ride with its samples (used to import into an account)
+            ride = read_json(os.path.join(RIDES_DIR, m.group(1) + ".json"), None)
+            return self.send_json(ride) if ride else self.send_json({"ok": False, "error": "no such ride"}, 404)
         if self.path == "/api/strava":
             return self.send_json(strava_public())
         if self.path == "/strava/connect":
@@ -592,7 +612,8 @@ class Handler(SimpleHTTPRequestHandler):
             rid = re.sub(r"[^0-9A-Za-z_-]", "", str(body.get("id", "")))[:40]
             try:
                 with STRAVA_LOCK:
-                    ride = strava_upload(rid)
+                    given = body if isinstance(body.get("ride"), dict) else None
+                    ride = strava_upload(rid, given)
             except StravaError as e:
                 return self.send_json({"ok": False, "error": str(e)}, 502)
             return self.send_json({"ok": True, "ride": ride})
@@ -600,6 +621,14 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self):
+        if self.path.startswith("/api/plans/parse?"):  # raw workout file bytes in, parsed plan out (plans kept in an account)
+            name = parse_qs(urlsplit(self.path).query).get("name", [""])[0]
+            name = os.path.basename(name.replace("\\", "/"))[:200]
+            length = int(self.headers.get("Content-Length") or 0)
+            if not name or length > MAX_BODY:
+                return self.send_json({"ok": False, "error": "missing file name or file too large"}, 400)
+            return self.send_json(parse_plan(self.rfile.read(length), name))
+
         try:
             body = self.read_body()
         except ValueError as e:
@@ -644,7 +673,7 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_error(404)
 
     def log_message(self, fmt, *args):
-        if "/api/" in (args[0] if args else ""):
+        if "/api/" in (str(args[0]) if args else ""):
             super().log_message(fmt, *args)
 
 
