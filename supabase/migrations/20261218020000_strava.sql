@@ -15,3 +15,5 @@ create table if not exists public.strava_connections (
 
 alter table public.strava_connections enable row level security;
 revoke all on public.strava_connections from anon, authenticated;
+-- the service role skips row level security, but this project grants no table rights by default: give them explicitly
+grant select, insert, update, delete on public.strava_connections to service_role;
