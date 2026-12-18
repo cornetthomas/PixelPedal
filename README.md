@@ -109,6 +109,7 @@ instead of `data/`. Each rider only sees their own data (row level security).
 
 1. Create a project at [supabase.com](https://supabase.com).
 2. Create the tables: open **SQL Editor**, paste [`supabase/migrations/20261218000000_init.sql`](supabase/migrations/20261218000000_init.sql) and run it.
+   Then do the same with [`supabase/migrations/20261218010000_plans.sql`](supabase/migrations/20261218010000_plans.sql) (storage for training plans).
    With the Supabase CLI you can instead run `supabase link` and `supabase db push`.
 3. In **Authentication → URL Configuration**, set the **Site URL** to `http://localhost:8000` (the link in the confirmation email goes there).
    Under **Authentication → Providers → Email**, turn off **Confirm email** if you do not want to confirm new accounts.
@@ -131,6 +132,13 @@ instead of `data/`. Each rider only sees their own data (row level security).
 | `ride_samples` | Every second of each ride. |
 | `world_state` | Your world position and total world distance. |
 | `profiles` | Your FTP. |
+
+**Training plans** are stored in a private Storage bucket, `plans`, in a folder of your own. Run
+[`supabase/migrations/20261218010000_plans.sql`](supabase/migrations/20261218010000_plans.sql) once to create it.
+When you're signed in, the Training plan panel shows your account's plans and the files in `plans/`. Plans only on this computer are marked
+**· this computer**: press **Upload N plans** to copy them to your account, or **Upload** to add workout files from anywhere.
+Plans are still read by `server.py`, so it must be running. To remove a plan from your account, delete it in
+**Storage → plans** in the Supabase dashboard.
 
 If a ride is interrupted (browser closed, computer asleep), it is restored, paused, the next time you open PixelPedal: press **Resume**, or **End ride** to save it.
 

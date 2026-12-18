@@ -7,6 +7,7 @@ Serves the app, saves rides, and reads training plans:
   data/rides/<id>.json   full per-second samples of each ride
   (when signed in to an account, rides go to Supabase instead: see config.example.js)
   plans/                 drop workout files here: .fit, .zwo, .erg, .mrc
+                         (signed in, plans also live in the account and are parsed via /api/plans/parse)
 
 Run:  python3 server.py [port]     then open http://localhost:8000 in Chrome.
 """
@@ -21,6 +22,7 @@ import sys
 import threading
 import xml.etree.ElementTree as ET
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(ROOT, "data")
@@ -242,27 +244,36 @@ def parse_erg(text, fname):
     return {"name": name, "description": "", "steps": steps}
 
 
+PLAN_EXTS = (".fit", ".zwo", ".erg", ".mrc")
+
+
+def parse_plan(data, fname):
+    """Parse one workout file's bytes. Returns the plan, or {file, name, error} if it can't be read."""
+    stem, ext = os.path.splitext(fname)
+    ext = ext.lower()
+    try:
+        if ext == ".fit":
+            plan = parse_fit(data, stem)
+        elif ext == ".zwo":
+            plan = parse_zwo(data.decode("utf-8", "replace"), stem)
+        elif ext in (".erg", ".mrc"):
+            plan = parse_erg(data.decode("utf-8", "replace"), stem)
+        else:
+            raise ValueError("not a workout file (.fit, .zwo, .erg or .mrc)")
+        plan.update(file=fname, format=ext[1:])
+        return plan
+    except Exception as e:  # one bad file must not hide the others
+        return {"file": fname, "name": stem, "error": str(e)}
+
+
 def load_plans():
     plans = []
     for fname in sorted(os.listdir(PLANS), key=str.lower):
         path = os.path.join(PLANS, fname)
-        ext = os.path.splitext(fname)[1].lower()
-        if not os.path.isfile(path) or ext not in (".fit", ".zwo", ".erg", ".mrc"):
+        if not os.path.isfile(path) or os.path.splitext(fname)[1].lower() not in PLAN_EXTS:
             continue
-        stem = os.path.splitext(fname)[0]
-        try:
-            with open(path, "rb") as f:
-                data = f.read()
-            if ext == ".fit":
-                plan = parse_fit(data, stem)
-            elif ext == ".zwo":
-                plan = parse_zwo(data.decode("utf-8", "replace"), stem)
-            else:
-                plan = parse_erg(data.decode("utf-8", "replace"), stem)
-            plan.update(file=fname, format=ext[1:])
-            plans.append(plan)
-        except Exception as e:  # one bad file must not hide the others
-            plans.append({"file": fname, "name": stem, "error": str(e)})
+        with open(path, "rb") as f:
+            plans.append(parse_plan(f.read(), fname))
     return plans
 
 
@@ -300,6 +311,14 @@ class Handler(SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def do_POST(self):
+        if self.path.startswith("/api/plans/parse?"):  # raw workout file bytes in, parsed plan out (plans kept in an account)
+            name = parse_qs(urlsplit(self.path).query).get("name", [""])[0]
+            name = os.path.basename(name.replace("\\", "/"))[:200]
+            length = int(self.headers.get("Content-Length") or 0)
+            if not name or length > MAX_BODY:
+                return self.send_json({"ok": False, "error": "missing file name or file too large"}, 400)
+            return self.send_json(parse_plan(self.rfile.read(length), name))
+
         try:
             body = self.read_body()
         except ValueError as e:

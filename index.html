@@ -130,6 +130,8 @@
   .linkbtn:active:not(:disabled){transform:none;box-shadow:none}
   #btnImport{width:100%;margin-bottom:10px}
   #btnImport[hidden]{display:none}
+  #btnPlanSync{width:100%;margin-top:10px;font-size:12px}
+  #btnPlanSync[hidden],#btnPlanUpload[hidden]{display:none}
   @media (max-width:1300px){.grid{grid-template-columns:repeat(4,1fr)}}
   @media (max-width:900px){main{grid-template-columns:1fr}.hudright .v{font-size:22px}.power{font-size:44px}}
 </style>
@@ -232,7 +234,9 @@
 
     <div class="card panel">
       <div class="panelhead"><span class="label">Training plan</span>
-        <span class="planbtns"><button id="btnPlanFolder" class="mini" title="Open the plans folder">Folder</button><button id="btnPlanReload" class="mini" title="Rescan the plans folder">Reload</button></span></div>
+        <span class="planbtns"><button id="btnPlanFolder" class="mini" title="Open the plans folder">Folder</button><button id="btnPlanUpload" class="mini" title="Add workout files to your account" hidden>Upload</button><button id="btnPlanReload" class="mini" title="Rescan the plans folder and your account">Reload</button></span></div>
+      <input type="file" id="planFile" accept=".fit,.zwo,.erg,.mrc" multiple hidden>
+      <button id="btnPlanSync" hidden></button>
       <select id="planSelect"></select>
       <div class="planinfo" id="planInfo"></div>
       <canvas id="planChart"></canvas>
@@ -477,17 +481,52 @@ function woTick(moving) {                                   // once a second, wh
   else syncWorkout();
 }
 
+// Plans come from the plans/ folder and, when signed in, from the account (Storage bucket "plans", one folder per user).
+// Both are parsed by server.py. A plan in both places is shown once, from the account.
+const PLAN_RE = /\.(fit|zwo|erg|mrc)$/i;
+const planName = f => f.replace(/[^\w .()+-]/g, '_');          // a safe Storage key, same rule for upload and compare
+W.localOnly = [];
+
+async function parsePlan(name, body) {
+  try { return await (await fetch('/api/plans/parse?name=' + encodeURIComponent(name), { method: 'POST', body })).json(); }
+  catch { return { file: name, name, error: 'could not read' }; }
+}
+async function cloudPlans() {
+  const { data, error } = await sb.storage.from('plans').list(user.id, { limit: 1000, sortBy: { column: 'name', order: 'asc' } });
+  if (error) { toast('Could not load the plans in your account'); return []; }
+  return Promise.all(data.filter(o => PLAN_RE.test(o.name)).map(async o => {
+    const { data: blob, error } = await sb.storage.from('plans').download(`${user.id}/${o.name}`);
+    return error ? { file: o.name, name: o.name, error: 'could not download' } : { ...(await parsePlan(o.name, blob)), cloud: true };
+  }));
+}
+async function uploadPlan(name, body) {
+  const { error } = await sb.storage.from('plans').upload(`${user.id}/${planName(name)}`, body, { upsert: true, contentType: 'application/octet-stream' });
+  if (error) toast(`Could not upload ${name}: ${error.message}`);
+  return !error;
+}
+
 async function loadPlans() {
   const sel = $('planSelect');
-  if (store !== 'disk') { sel.innerHTML = '<option>Start server.py to use plans</option>'; renderWorkout(); return; }
-  try { W.plans = await (await fetch('/api/plans', { cache: 'no-store' })).json(); } catch { W.plans = []; }
+  if (!serverUp) { sel.innerHTML = '<option>Start server.py to use plans</option>'; renderWorkout(); return; }
+  let local = [];
+  try { local = await (await fetch('/api/plans', { cache: 'no-store' })).json(); } catch {}
+  const cloud = store === 'cloud' ? await cloudPlans() : [];
+  const have = new Set(cloud.map(p => p.file));
+  const only = local.filter(p => !have.has(planName(p.file)));
+  W.localOnly = store === 'cloud' ? only.filter(p => !p.error) : [];
+  W.plans = [...cloud, ...only.map(p => ({ ...p, localOnly: store === 'cloud' }))]
+    .sort((a, b) => (a.name || a.file).localeCompare(b.name || b.file, undefined, { sensitivity: 'base' }));
   const keep = W.preview?.file;
   sel.innerHTML = '<option value="">Choose a plan…</option>' + W.plans.map(p =>
-    `<option value="${esc(p.file)}" ${p.error ? 'disabled' : ''}>${esc(p.name || p.file)}${p.error ? ' (could not read)' : ''}</option>`).join('');
+    `<option value="${esc(p.file)}" ${p.error ? 'disabled' : ''}>${esc(p.name || p.file)}${p.error ? ' (could not read)' : p.localOnly ? ' · this computer' : ''}</option>`).join('');
   W.preview = W.plans.find(p => p.file === keep && !p.error) || null;
   sel.value = W.preview?.file || '';
   const bad = W.plans.filter(p => p.error);
   if (bad.length) toast(`Could not read ${bad.map(p => p.file).join(', ')}: ${bad[0].error}`);
+  const n = W.localOnly.length, b = $('btnPlanSync');
+  b.hidden = !n; b.disabled = false;
+  b.textContent = `Upload ${n} plan${n === 1 ? '' : 's'} from the plans folder to your account`;
+  $('btnPlanUpload').hidden = store !== 'cloud';
   renderWorkout();
 }
 
@@ -1668,6 +1707,27 @@ $('btnPlanGo').onclick = () => {
 };
 $('btnPlanSkip').onclick = () => { woAdvance(); saveDraft(); };
 $('btnPlanReload').onclick = () => loadPlans();
+$('btnPlanUpload').onclick = () => $('planFile').click();
+$('planFile').onchange = async e => {
+  const files = [...e.target.files].filter(f => PLAN_RE.test(f.name)); e.target.value = '';
+  if (!files.length) return toast('Choose .fit, .zwo, .erg or .mrc files');
+  let ok = 0; for (const f of files) if (await uploadPlan(f.name, f)) ok++;
+  if (ok) toast(`${ok} plan${ok === 1 ? '' : 's'} added to your account`);
+  loadPlans();
+};
+$('btnPlanSync').onclick = async () => {
+  const list = W.localOnly, b = $('btnPlanSync'); b.disabled = true;
+  let ok = 0;
+  for (const p of list) {
+    b.textContent = `Uploading ${ok + 1} of ${list.length}…`;
+    try {
+      const res = await fetch('/plans/' + encodeURIComponent(p.file), { cache: 'no-store' });
+      if (res.ok && await uploadPlan(p.file, await res.blob())) ok++;
+    } catch {}
+  }
+  toast(ok === list.length ? `Uploaded ${ok} plan${ok === 1 ? '' : 's'}` : `Uploaded ${ok} of ${list.length}: try again for the rest`);
+  loadPlans();
+};
 $('btnPlanFolder').onclick = async () => {
   if (!serverUp) return toast('Start the app with python3 server.py to use the plans folder');
   try { await fetch('/api/plans/open', { method: 'POST' }); } catch { toast('Could not open the folder'); }
