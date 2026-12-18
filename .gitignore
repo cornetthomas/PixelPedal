@@ -1,15 +1,22 @@
-# your own rides and world position: personal, never committed
+# dependencies and build output
+node_modules/
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+
+# local settings: your Supabase project keys
+.env*.local
+.env
+.vercel
+
+# old local version's ride data, if you still have it: personal, never committed
 data/
-
-# your Supabase project settings (copy config.example.js)
 config.js
-
-# python
-__pycache__/
-*.pyc
 
 # os / editors
 .DS_Store
 .vscode/
 .idea/
 *.tmp
+__pycache__/

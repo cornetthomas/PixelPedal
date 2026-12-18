@@ -59,6 +59,8 @@ create table if not exists public.ride_samples (
 -- ---------------------------------------------------------------------------
 revoke all on public.profiles, public.world_state, public.rides, public.ride_samples from anon;
 grant select, insert, update, delete on public.profiles, public.world_state, public.rides, public.ride_samples to authenticated;
+-- the server (service role key: Strava uploads read rides and save the Strava link) also needs explicit rights here
+grant select, insert, update, delete on public.profiles, public.world_state, public.rides, public.ride_samples to service_role;
 
 -- ---------------------------------------------------------------------------
 -- Row level security
