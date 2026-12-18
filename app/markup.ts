@@ -117,6 +117,23 @@ export const MARKUP = String.raw`<header>
       <button id="btnImport" hidden></button>
       <ul id="rideList"></ul>
     </div>
+
+    <div class="card panel" id="svPanel">
+      <div class="panelhead"><span class="label">Strava</span><span class="label" id="svStatus">…</span></div>
+      <div id="svSignin" hidden>
+        <p class="sv-help">Sign in to upload your rides to Strava.</p>
+      </div>
+      <div id="svConnect" hidden>
+        <p class="sv-help">Connect your Strava account to upload your rides as Virtual Rides.</p>
+        <div class="sv-actions"><button id="svGo" class="strava">Connect with Strava</button></div>
+      </div>
+      <div id="svOn" hidden>
+        <div class="row"><span>Upload rides when they end</span><button id="svAuto" class="switch"><i></i>Auto</button></div>
+        <p class="sv-help">Rides show up on Strava as Virtual Rides. Demo rides are never uploaded. Older rides have an
+          <b>Upload</b> button in the Ride log.</p>
+        <div class="sv-actions"><button id="svOff" class="mini">Disconnect</button></div>
+      </div>
+    </div>
   </aside>
 </main>
 
@@ -134,4 +151,17 @@ export const MARKUP = String.raw`<header>
 </div>
 
 <div id="toast"></div>
+
+<div id="cardModal" hidden>
+  <div class="card">
+    <div class="panelhead"><span class="label">Ride card</span><button id="cardClose" class="mini">Close</button></div>
+    <img id="cardImg" alt="Ride card">
+    <div class="sv-actions">
+      <button id="cardSave" class="primary">Download PNG</button>
+      <button id="cardCopy">Copy image</button>
+      <button id="cardStrava" class="strava" hidden>Open on Strava</button>
+    </div>
+    <div id="cardHint"></div>
+  </div>
+</div>
 `;

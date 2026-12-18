@@ -23,6 +23,8 @@ and keep everything in your browser.
 - **Ride log**: every ride is saved with a summary and per-second data.
 - **Explore**: fly through the world at any speed to look around, without touching your rides.
 - **Demo**: fake trainer data, to try everything without a bike.
+- **Strava sync** (signed in): upload rides to Strava as Virtual Rides, automatically or one by one.
+- **Ride card**: a shareable image of each ride, with the world where you finished, your stats and your power profile.
 
 ## What you need
 
@@ -65,6 +67,21 @@ Four sample plans are included to try (marked **· sample**).
 Signed in, uploaded plans go to your account. As a guest, they are kept in this browser; when you sign in later, press
 **Upload N plans from this browser to your account** to copy them over.
 
+## Strava
+
+Signed in, you can upload your rides to Strava:
+
+1. In the **Strava** panel, press **Connect with Strava** and allow uploads.
+2. Turn on **Auto** to upload each ride when you end it, or press **Upload to Strava** on a ride in the Ride log, older rides included.
+3. Uploaded rides show a **View on Strava** link. On Strava they are Virtual Rides, with power, cadence, heart rate, speed and distance.
+
+**Ride card.** When a ride ends, PixelPedal shows a card for it (also under **Ride card** in the Ride log): the world
+where you finished, your stats and your power profile. **Download PNG** or **Copy image**, then **Open on Strava** and add
+it to the activity. Strava only lets its partner apps attach photos automatically, so this one step is manual.
+
+Demo rides are never uploaded. **Disconnect** revokes PixelPedal's access. Your Strava tokens are kept on PixelPedal's
+server side (in the database, out of reach of any browser) and are only sent to Strava.
+
 ## Your data
 
 | | Signed in | Guest |
@@ -73,6 +90,7 @@ Signed in, uploaded plans go to your account. As a guest, they are kept in this 
 | World position | Your account | This browser |
 | FTP | Your account | This browser |
 | Uploaded training plans | Your account | This browser |
+| Strava connection | Your account (server only) | Not available |
 
 Each account only sees its own data (row level security in Supabase). Guest data stays in the browser it was recorded in:
 clearing site data in Chrome deletes it. Sign in to keep it safe.
@@ -92,13 +110,26 @@ PixelPedal is a [Next.js](https://nextjs.org) app. You need [Node.js](https://no
 
 1. Create a project at [supabase.com](https://supabase.com).
 2. Open **SQL Editor**, paste [`supabase/migrations/20261218000000_init.sql`](supabase/migrations/20261218000000_init.sql) and run it.
-   Then do the same with [`supabase/migrations/20261218010000_plans.sql`](supabase/migrations/20261218010000_plans.sql) (storage for training plans).
+   Then do the same with [`supabase/migrations/20261218010000_plans.sql`](supabase/migrations/20261218010000_plans.sql) (storage for training plans)
+   and [`supabase/migrations/20261218020000_strava.sql`](supabase/migrations/20261218020000_strava.sql) (Strava connections).
    With the Supabase CLI you can instead run `supabase link` and `supabase db push`.
 3. Under **Authentication → URL Configuration**, set the **Site URL** to where PixelPedal runs (your Vercel address, or
    `http://localhost:8000`) and add the other addresses you use to **Redirect URLs**. The link in the confirmation email goes there.
    Under **Authentication → Sign In / Providers → Email**, turn off **Confirm email** if you don't want to confirm new accounts.
 
-### 2. Run it locally
+### 2. Set up Strava (optional)
+
+1. Open [strava.com/settings/api](https://www.strava.com/settings/api) and create PixelPedal's app.
+   Set **Authorization Callback Domain** to the domain PixelPedal runs on (for example `pixelpedal.vercel.app`;
+   `localhost` works for local development).
+2. Put its **Client ID** and **Client Secret** in `STRAVA_CLIENT_ID` and `STRAVA_CLIENT_SECRET`, and the Supabase
+   **service_role** (secret) key in `SUPABASE_SERVICE_ROLE_KEY`. These three are server-only: never give them a `NEXT_PUBLIC_` name.
+3. A new Strava app can connect only 1 athlete (you). To let other riders connect, request more capacity from Strava
+   (the app's page on strava.com/settings/api links to the form).
+
+Without these settings, the Strava panel is hidden.
+
+### 3. Run it locally
 
 ```
 cp .env.example .env.local     # then fill in the Supabase project URL and anon key
@@ -110,11 +141,13 @@ Open **http://localhost:8000** in Chrome or Edge. Web Bluetooth works on `localh
 
 Without the two Supabase values, PixelPedal runs for guests only (no sign-in).
 
-### 3. Deploy to Vercel
+### 4. Deploy to Vercel
 
 1. Push the repository to GitHub and import it at [vercel.com/new](https://vercel.com/new). Vercel detects Next.js; keep the defaults.
 2. In **Settings → Environment Variables**, add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`
    (the anon / publishable key, never the `service_role` or secret key: it is sent to every browser). Redeploy after adding them.
+   For Strava, also add `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET` and `SUPABASE_SERVICE_ROLE_KEY`, and set the Strava app's
+   callback domain to your Vercel domain.
 3. Add your Vercel address (for example `https://pixelpedal.vercel.app`) to the Supabase **Site URL** or **Redirect URLs**.
 
 Or from a terminal: `npx vercel` to link and deploy, `npx vercel env add` for the variables, `npx vercel --prod` for production.
@@ -128,6 +161,7 @@ Or from a terminal: `npx vercel` to link and deploy, `npx vercel env add` for th
 | `lib/pedal.js` | The app: world rendering, Bluetooth trainer control, rides, account and storage. |
 | `lib/plans.ts` | FIT, ZWO, ERG and MRC parsers. |
 | `lib/idb.js` | Browser storage for guests' ride data and plans. |
+| `app/api/strava/`, `lib/server/strava.ts` | Strava connect and upload (server side). |
 | `public/plans/` | The sample plans. |
 | `supabase/migrations/` | Database tables, access rules and the plans bucket. |
 
@@ -138,12 +172,14 @@ Or from a terminal: `npx vercel` to link and deploy, `npx vercel env add` for th
 - **The Ride log says "Account · offline".** PixelPedal could not reach Supabase. Rides are kept in the browser and synced later.
 - **"Invalid login credentials" right after creating an account.** Confirm your email first (check your inbox), or turn off **Confirm email** in Supabase.
 - **The confirmation email opens the wrong address.** Set the Supabase **Site URL** and **Redirect URLs** to where PixelPedal runs.
+- **Strava says "Bad Request" with `redirect_uri invalid`.** The Strava app's **Authorization Callback Domain** must be the domain PixelPedal runs on.
+- **Other riders can't connect Strava.** New Strava apps allow 1 athlete until Strava raises the app's capacity.
 - **Resistance changes feel too strong or too weak in Route mode.** This is beta tuning. Please open an issue with your trainer model.
 
 ## Status
 
 Open beta. Not yet done or known gaps:
-- No export to Strava/Garmin yet (ride data is saved, an export is planned).
+- No export to Garmin yet (Strava upload is in; ride data is saved).
 - Bluetooth FTMS trainers only (no ANT+).
 - Chrome and Edge only.
 

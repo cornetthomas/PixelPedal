@@ -73,6 +73,26 @@
   #rideList li b{font-weight:800}
   #rideList li span{color:var(--muted);font-size:12px}
   #rideList .empty{color:var(--muted);display:block}
+  #rideList .sv{grid-column:1/-1;justify-self:start;margin-top:4px}
+  #rideList a.sv{color:#c4521e;font-weight:800;font-size:12px;text-decoration:none}
+  #rideList a.sv:hover{text-decoration:underline}
+  .sv-help{font-size:12px;color:var(--muted);line-height:1.45;margin:10px 0 0}
+  .sv-help a{color:var(--ink);font-weight:700}
+  .sv-help code{font-family:var(--mono);font-size:11px;background:var(--paper);border:1px solid #1f1d2433;padding:0 3px}
+  .sv-field{display:block;margin-top:10px}
+  .sv-field input{display:block;width:100%;margin-top:4px;background:var(--paper);color:var(--ink);border:2px solid var(--ink);border-radius:3px;
+    padding:7px 9px;font:inherit;font-family:var(--mono);font-size:13px;font-weight:700}
+  .sv-actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center}
+  button.strava{background:#fc4c02;color:#fff}
+  #svPanel [hidden]{display:none}
+  #rideList .acts{grid-column:1/-1;display:flex;gap:10px;align-items:center;margin-top:4px}
+  #rideList .acts .sv{margin:0}
+  #cardModal{position:fixed;inset:0;z-index:8;background:#1f1d24b3;display:flex;align-items:center;justify-content:center;padding:16px}
+  #cardModal[hidden]{display:none}
+  #cardModal .card{padding:16px;display:flex;flex-direction:column;gap:12px;max-height:100%;max-width:100%}
+  #cardImg{display:block;max-height:calc(100vh - 210px);max-width:100%;border:2px solid var(--ink);background:var(--paper)}
+  #cardModal .sv-actions{margin:0}
+  #cardHint{font-size:12px;color:var(--muted);max-width:520px;line-height:1.4}
   #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);opacity:0;background:var(--card);border:2px solid var(--ink);
     box-shadow:4px 4px 0 var(--ink);padding:11px 16px;font-weight:700;transition:all .2s;pointer-events:none;max-width:90vw;z-index:9}
   #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
