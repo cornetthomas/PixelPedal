@@ -54,6 +54,13 @@ create table if not exists public.ride_samples (
 );
 
 -- ---------------------------------------------------------------------------
+-- API access: signed-in users only (newer Supabase projects grant nothing by default).
+-- Row level security below still limits each user to their own rows.
+-- ---------------------------------------------------------------------------
+revoke all on public.profiles, public.world_state, public.rides, public.ride_samples from anon;
+grant select, insert, update, delete on public.profiles, public.world_state, public.rides, public.ride_samples to authenticated;
+
+-- ---------------------------------------------------------------------------
 -- Row level security
 -- ---------------------------------------------------------------------------
 alter table public.profiles     enable row level security;
