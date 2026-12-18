@@ -1273,6 +1273,7 @@ async function loadCloud() {
     camX = +w.data?.position || 0;
     rides = list;
     if (p.data?.ftp) { S.ftp = p.data.ftp; localStorage.pedalFtp = S.ftp; $('inFtp').value = S.ftp; }
+    else sb.from('profiles').upsert({ user_id: user.id, ftp: clamp(Math.round(S.ftp), 50, 600) }).then(() => {});   // first sign-in: keep this computer's FTP
     $('storeStatus').textContent = 'Saving to account';
   } catch {
     // offline: carry on from the last copy, so a new ride never resets the world to 0
