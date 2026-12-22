@@ -1,6 +1,7 @@
 // The page markup, moved as is from the original index.html. lib/pedal.js finds its elements by id.
 export const MARKUP = String.raw`<header>
   <div class="brand"><i></i>PIXELPEDAL</div>
+  <nav class="screens"><button id="navHome">Home</button><button id="navRide">Ride</button></nav>
   <button id="btnTrainer" class="primary"><span class="dot" id="dotTrainer"></span><span id="lblTrainer">Connect trainer</span></button>
   <button id="btnHR"><span class="dot" id="dotHR"></span><span id="lblHR">Heart rate</span></button>
   <div class="spacer"></div>
@@ -11,7 +12,7 @@ export const MARKUP = String.raw`<header>
   <button id="btnAccount" hidden>Sign in</button>
 </header>
 
-<main>
+<main id="rideScreen" class="ridescreen" hidden>
   <section class="left">
     <div class="card world" id="worldBox">
       <canvas id="world"></canvas>
@@ -72,7 +73,7 @@ export const MARKUP = String.raw`<header>
         <button id="btnRide" class="go">Start ride</button>
         <button id="btnPause" disabled>Pause</button>
       </div>
-      <div class="row"><span class="label">FTP</span><input type="number" id="inFtp" min="50" max="600"></div>
+      <div class="row"><span class="label">FTP</span><b id="rideFtp">200 W</b></div>
     </div>
 
     <div class="card panel">
@@ -94,6 +95,27 @@ export const MARKUP = String.raw`<header>
       <div class="hint" id="hint">↑ ↓ adjust · shift = bigger steps</div>
     </div>
 
+    <div class="card panel" id="ridePlan" hidden>
+      <div class="panelhead"><span class="label">Plan</span><span class="label" id="ridePlanState"></span></div>
+      <div class="rideplanname" id="ridePlanName"></div>
+      <div class="planctl">
+        <button id="btnPlanSkip" disabled>Skip</button>
+        <button id="btnPlanUnload" class="mini">Unload</button>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<main id="homeScreen" class="home">
+  <div class="homecol">
+    <div class="card panel herocard">
+      <div class="panelhead"><span class="label">Ride</span><span class="label" id="homeRideState">Ready</span></div>
+      <button id="btnGoRide" class="go big">Start riding →</button>
+      <div class="herosub" id="homePlan"></div>
+      <div class="row"><span class="label">FTP</span><input type="number" id="inFtp" min="50" max="600"></div>
+      <p class="sv-help">Zones, plan targets and presets are all based on your FTP.</p>
+    </div>
+
     <div class="card panel">
       <div class="panelhead"><span class="label">Training plan</span>
         <span class="planbtns"><button id="btnPlanUpload" class="mini" title="Add FIT, ZWO, ERG or MRC workout files">Upload</button><button id="btnPlanReload" class="mini" title="Reload your plans">Reload</button></span></div>
@@ -102,12 +124,13 @@ export const MARKUP = String.raw`<header>
       <select id="planSelect"></select>
       <div class="planinfo" id="planInfo"></div>
       <canvas id="planChart"></canvas>
-      <div class="planctl">
+      <div class="planctl one">
         <button id="btnPlanGo" class="go" disabled>Load plan</button>
-        <button id="btnPlanSkip" disabled>Skip</button>
       </div>
     </div>
 
+  </div>
+  <div class="homecol">
     <div class="card panel">
       <div class="panelhead"><span class="label">Ride log</span><span class="label" id="storeStatus">…</span></div>
       <div class="totals">
@@ -134,7 +157,7 @@ export const MARKUP = String.raw`<header>
         <div class="sv-actions"><button id="svOff" class="mini">Disconnect</button></div>
       </div>
     </div>
-  </aside>
+  </div>
 </main>
 
 <div class="authwrap" id="auth" hidden>

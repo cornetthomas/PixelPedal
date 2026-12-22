@@ -145,5 +145,20 @@
   #btnImport[hidden]{display:none}
   #btnPlanSync{width:100%;margin-top:10px;font-size:12px}
   #btnPlanSync[hidden],#btnPlanUpload[hidden]{display:none}
+  /* two screens: Home (plans, ride log, FTP) and Ride (world, stats, controls) */
+  main[hidden]{display:none !important}
+  .screens{display:flex}
+  .screens button{border-radius:0;box-shadow:2px 2px 0 var(--ink);padding:6px 14px}
+  .screens button + button{margin-left:-2px}
+  .screens button.active{background:var(--pink)}
+  main.home{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;align-content:start;max-width:1180px;width:100%;
+    margin:0 auto;padding:24px 22px 32px;overflow:auto}
+  .homecol{display:flex;flex-direction:column;gap:20px;min-width:0}
+  .herocard button.big{width:100%;padding:16px 0;font-size:18px;margin:14px 0 8px}
+  .herosub{font-size:13px;color:var(--muted);font-weight:650;margin-bottom:2px}
+  .herosub:empty{display:none}
+  .planctl.one{grid-template-columns:1fr}
+  .rideplanname{font-weight:800;margin:10px 0 2px;line-height:1.3}
+  @media (max-width:900px){main.home{grid-template-columns:1fr}}
   @media (max-width:1300px){.grid{grid-template-columns:repeat(4,1fr)}}
   @media (max-width:900px){main{grid-template-columns:1fr}.hudright .v{font-size:22px}.power{font-size:44px}}
