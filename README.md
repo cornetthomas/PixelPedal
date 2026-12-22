@@ -34,9 +34,9 @@ and keep everything in your browser.
 
 ## Your first ride
 
-PixelPedal has two screens, switched with **Home** and **Ride** at the top. **Home** holds your FTP, training plans, ride log
-and Strava. **Ride** is the world, your live stats and the trainer controls. Your trainer stays connected while you switch,
-and a ride keeps recording.
+PixelPedal has two screens. You always start on **Home**: your FTP, training plans, ride log and Strava. **Start riding →**
+takes you to the **Ride** screen: the world, your live stats and the trainer controls. When the ride ends, you're back on
+Home with its ride card. Before you start, **← Home** goes back. Your trainer stays connected on both screens.
 
 1. **Close Zwift, TrainerRoad and any other trainer app**, including on your phone. Most trainers accept only one connection at a time.
 2. Click **Connect trainer** and pick your trainer. Click **Heart rate** to add a strap.

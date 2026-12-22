@@ -147,10 +147,6 @@
   #btnPlanSync[hidden],#btnPlanUpload[hidden]{display:none}
   /* two screens: Home (plans, ride log, FTP) and Ride (world, stats, controls) */
   main[hidden]{display:none !important}
-  .screens{display:flex}
-  .screens button{border-radius:0;box-shadow:2px 2px 0 var(--ink);padding:6px 14px}
-  .screens button + button{margin-left:-2px}
-  .screens button.active{background:var(--pink)}
   main.home{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;align-content:start;max-width:1180px;width:100%;
     margin:0 auto;padding:24px 22px 32px;overflow:auto}
   .homecol{display:flex;flex-direction:column;gap:20px;min-width:0}

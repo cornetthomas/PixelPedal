@@ -1,7 +1,6 @@
 // The page markup, moved as is from the original index.html. lib/pedal.js finds its elements by id.
 export const MARKUP = String.raw`<header>
   <div class="brand"><i></i>PIXELPEDAL</div>
-  <nav class="screens"><button id="navHome">Home</button><button id="navRide">Ride</button></nav>
   <button id="btnTrainer" class="primary"><span class="dot" id="dotTrainer"></span><span id="lblTrainer">Connect trainer</span></button>
   <button id="btnHR"><span class="dot" id="dotHR"></span><span id="lblHR">Heart rate</span></button>
   <div class="spacer"></div>
@@ -68,7 +67,7 @@ export const MARKUP = String.raw`<header>
 
   <aside>
     <div class="card panel">
-      <div class="panelhead"><span class="label">Ride</span><span class="label" id="rideStatus">Not started</span></div>
+      <div class="panelhead"><button id="btnHome" class="mini">← Home</button><span class="label" id="rideStatus">Not started</span></div>
       <div class="ridebtns">
         <button id="btnRide" class="go">Start ride</button>
         <button id="btnPause" disabled>Pause</button>
