@@ -34,21 +34,26 @@ and keep everything in your browser.
 
 ## Your first ride
 
+PixelPedal has two screens. You always start on **Home**: your FTP, training plans, ride log and Strava. **Start riding →**
+takes you to the **Ride** screen: the world, your live stats and the trainer controls. When the ride ends, you're back on
+Home with its ride card. Before you start, **← Home** goes back. Your trainer stays connected on both screens.
+
 1. **Close Zwift, TrainerRoad and any other trainer app**, including on your phone. Most trainers accept only one connection at a time.
 2. Click **Connect trainer** and pick your trainer. Click **Heart rate** to add a strap.
-3. Set your **FTP** in the Ride panel. Zones, plan targets and presets are all based on it.
-4. Choose how the trainer behaves:
+3. On **Home**, set your **FTP**. Zones, plan targets and presets are all based on it. Pick a training plan too, if you like.
+4. Press **Start riding →** to go to the Ride screen.
+5. Choose how the trainer behaves:
    - **ERG switch on**: set target watts with the buttons, or with ↑ ↓ (hold Shift for bigger steps).
    - **ERG switch off → Slope**: pick a gradient.
    - **ERG switch off → Route**: the trainer follows the road. The panel shows the next 2 km and any col coming up.
-5. Press **Start ride**. The world only moves during a ride.
-6. Press **End ride** (twice, to confirm) to save it.
+6. Press **Start ride**. The world only moves during a ride.
+7. Press **End ride** (twice, to confirm) to save it.
 
-No trainer yet? Press **Demo**, then **Start ride**.
+No trainer yet? Press **Demo**, then **Start ride** on the Ride screen.
 
 ## Training plans
 
-Press **Upload** in the Training plan panel and pick workout files. Supported formats:
+On **Home**, press **Upload** in the Training plan panel and pick workout files. Supported formats:
 
 | Format | Where it comes from |
 |---|---|
@@ -56,11 +61,11 @@ Press **Upload** in the Training plan panel and pick workout files. Supported fo
 | `.zwo` | XML workouts, which many plan sites can export. |
 | `.erg`, `.mrc` | Plain-text course files (minutes and watts or % FTP). |
 
-Pick a plan, press **Load plan**, then **Start ride**. During a plan:
+Pick a plan on Home, press **Load plan**, then **Start riding →** and **Start ride**. During a plan:
 - the current step, target, time left and next step are shown over the world;
 - with **ERG on**, the trainer follows the plan (ramps included), and the ± buttons change the plan's intensity in %;
 - with **ERG off**, the target stays on screen with a badge showing how close you are;
-- **Skip** moves to the next step (it shows **Next** on steps that wait for you).
+- the Ride screen's **Plan** panel shows the step you're on: **Skip** moves to the next step (it shows **Next** on steps that wait for you), **Unload** drops the plan.
 
 Four sample plans are included to try (marked **· sample**).
 
